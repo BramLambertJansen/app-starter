@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# pnpm check:snapshot (gate:slow, framework §6): the generated files equal what the migrations produce.
+# Runs the same generation as `pnpm db:generate` in the runner, but writes nothing into the repo: only compares.
+# Difference = a migration without an updated snapshot, or a manual change in a generated file.
+# With an added migration that is older than an existing one, a second build in order of arrival follows (at the bottom).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+rm -rf .runner-output/gen
+scripts/runner.sh gen "$@"
+# Not compared: the \restrict key (random per dump) and the two comment lines with the version of Postgres and
+# pg_dump. A patch release of the image (17.11 → 17.12) does not change the schema and may not turn CI red.
+ONSTABIEL='^\\(un)?restrict |^-- Dumped (from database|by pg_dump) version '
+grep -v -E "$ONSTABIEL" .runner-output/gen/schema.snapshot.sql > .runner-output/gen/schema.snapshot.stabiel.sql
+grep -v -E "$ONSTABIEL" db/schema.snapshot.sql > .runner-output/gen/schema.snapshot.repo.sql
+
+# Lessons #1079 and #1047: only in CI and only on a difference every generated file in full in the job log, exactly as
+# `pnpm db:generate` writes it (without \restrict, with the version lines), between markers with sha256. A cloud session without
+# docker fetches them with `pnpm db:generate --van-pr <nr>` (scripts/kit/snapshot-van-ci.mjs). stop-commands makes sure a line
+# from a file that starts with `::` does not become a workflow command.
+print_generated() {
+  local token pad bron
+  grep -v -E '^\\(un)?restrict ' .runner-output/gen/schema.snapshot.sql > .runner-output/gen/schema.snapshot.db-generate.sql
+  token="snapshot-$(sha256sum < .runner-output/gen/schema.snapshot.db-generate.sql | cut -c1-16)"
+  echo "::stop-commands::$token"
+  for pad in db/schema.snapshot.sql src/api/db/schema.ts; do
+    bron=.runner-output/gen/schema.ts
+    [[ "$pad" == db/schema.snapshot.sql ]] && bron=.runner-output/gen/schema.snapshot.db-generate.sql
+    echo ">>> snapshot-van-ci begin $pad sha256=$(sha256sum < "$bron" | cut -d' ' -f1)"
+    cat "$bron"
+    [[ -s "$bron" && "$(tail -c1 "$bron")" != "" ]] && echo
+    echo "<<< snapshot-van-ci eind $pad"
+  done
+  echo "::$token::"
+}
+
+fail=0
+diff -u .runner-output/gen/schema.snapshot.repo.sql .runner-output/gen/schema.snapshot.stabiel.sql || fail=1
+diff -u src/api/db/schema.ts .runner-output/gen/schema.ts || fail=1
+if [[ "$fail" -ne 0 ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    print_generated
+    # Keep the diagnostic on the same stream so Actions cannot insert it inside a snapshot block (#1395).
+    exec 2>&1
+  fi
+  echo "✗ check:snapshot: generated files differ from the migrations → run pnpm db:generate and commit the result (without docker, in a cloud session: pnpm db:generate --van-pr <nr>)." >&2
+  exit 1
+fi
+
+# Second build (spec template-update, AC-7): if an added migration is not later than the newest existing one, it runs in
+# production after that newer one and on a fresh database before it. The helper script then names all added migrations; only then
+# does the runner build the schema once more in order of arrival (gen-volgorde puts them in its temporary input directory, never in
+# the worktree, in their version order after the existing ones) and
+# that dump must equal the first. Both targets write to .runner-output/gen: the first dump is set aside first.
+hernoemingen="$(node scripts/kit/migratie-volgorde.mjs)"
+if [[ -n "$hernoemingen" ]]; then
+  namen=""
+  while read -r van _; do namen="${namen:+$namen, }$van"; done <<<"$hernoemingen"
+  herstel="record the intended end result in a new migration (docs/nieuwe-app.md, \"Een template-update binnenhalen\")"
+  rm -rf .runner-output/volgorde
+  mkdir -p .runner-output/volgorde
+  cp .runner-output/gen/schema.snapshot.stabiel.sql .runner-output/volgorde/versievolgorde.sql
+  rm -rf .runner-output/gen
+  if ! scripts/runner.sh gen-volgorde "$@" || [[ ! -f .runner-output/gen/schema.snapshot.sql ]]; then
+    # dbmate does not reach a later migration: it stops at the failing migration, also in production (lesson #810).
+    echo "✗ check:snapshot: the build in order of arrival fails (first the existing migrations, then $namen) → in production, where the existing migrations are already applied, one of these migrations fails. The first error in the runner output above is the starting point; dbmate does not reach a later migration. If the failing migration is not on main yet, give it a newer timestamp; if it comes from a template release, hold the update back (leave the PR open) until that cause has a fix that can be carried out (docs/nieuwe-app.md, error table)." >&2
+    exit 1
+  fi
+  grep -v -E "$ONSTABIEL" .runner-output/gen/schema.snapshot.sql > .runner-output/volgorde/binnenkomst.sql
+  if ! diff -u .runner-output/volgorde/versievolgorde.sql .runner-output/volgorde/binnenkomst.sql; then
+    echo "✗ check:snapshot: in order of arrival (first the existing migrations, then $namen) the schema differs from the one in version order → one of these migrations and an existing, newer migration touch the same object; $herstel." >&2
+    exit 1
+  fi
+  echo "✓ check:snapshot: db/schema.snapshot.sql and src/api/db/schema.ts equal the migrations, also in order of arrival ($namen)"
+  exit 0
+fi
+echo "✓ check:snapshot: db/schema.snapshot.sql and src/api/db/schema.ts equal the migrations"
