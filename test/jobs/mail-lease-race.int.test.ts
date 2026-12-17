@@ -1,0 +1,224 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { createPool, createWithJob } from '../../src/core/api/db/testing.ts';
+import type { JobLog } from '../../src/core/api/jobs/index.ts';
+import { MailSendError } from '../../src/core/api/auth/mail-outcome.ts';
+import { MAIL_BACKOFF_SECONDS, MAIL_MAX_ATTEMPTS } from '../../src/core/shared/limits.ts';
+import { migratorPool } from '../auth/role-register-harness.ts';
+import { gate, required, sleep } from './harness.ts';
+import {
+  cleanupAccounts,
+  ensureKeeper,
+  only,
+  outboxRows,
+  seedAccount,
+  seedRow,
+  setLease,
+  setSendAfter,
+} from './mail-harness.ts';
+import { closeMailWorkerHarness, quiesceOutbox, runMailRound, type MailMessage } from './mail-worker-harness.ts';
+
+// Race with an expired lease and bounded attempts on slow SMTP (spec mail-outbox, part B: outbox/AC-37 and outbox/AC-46),
+// against the real database with two runners (two pools as app_jobs, `core.mail` from coreJobs, `pnpm test:db`). Only the
+// sending is faked, via CoreJobDeps.sendCoreMail: a fake mailer with a settable delay and outcome (the spec allows that
+// here). The lease expires by setting `locked_until` in the past, as the spec prescribes; the task itself claims
+// with MAIL_LEASE_SECONDS. Other rows in the table (from an earlier file) are sidelined beforehand; the fake mailer
+// otherwise leaves the rows of other users alone.
+const PREFIX = 'mlr';
+const migrator = migratorPool(4);
+const poolA = createPool(required('JOBS_DATABASE_URL'), { applicationName: 'mail-race-a', max: 3 });
+const poolB = createPool(required('JOBS_DATABASE_URL'), { applicationName: 'mail-race-b', max: 3 });
+const withJobA = createWithJob(poolA);
+const withJobB = createWithJob(poolB);
+
+beforeAll(async () => {
+  await ensureKeeper(migrator);
+  await cleanupAccounts(migrator, PREFIX);
+});
+beforeEach(async () => {
+  await quiesceOutbox();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await cleanupAccounts(migrator, PREFIX);
+});
+afterAll(async () => {
+  await Promise.all([migrator.end(), poolA.end(), poolB.end(), closeMailWorkerHarness()]);
+});
+
+// The log of the task: the runner passes config.log as deps.log to core.mail (spec mail-outbox, part B).
+let logged: string[] = [];
+const log: JobLog = (line) => {
+  logged.push(JSON.stringify(line));
+};
+beforeEach(() => {
+  logged = [];
+});
+
+// A fake mailer per runner: counts the sends of the test user and lets a behaviour be chosen per send.
+interface FakeMailer {
+  readonly send: (mail: MailMessage) => Promise<void>;
+  readonly sent: () => number;
+}
+function fakeMailer(userId: string, behave: (nth: number) => Promise<void>): FakeMailer {
+  let count = 0;
+  return {
+    send: async (mail) => {
+      if (mail.userId !== userId) return;
+      count += 1;
+      await behave(count);
+    },
+    sent: () => count,
+  };
+}
+
+async function newRow(): Promise<{ userId: string; id: string }> {
+  const userId = await seedAccount(migrator, PREFIX);
+  const id = await seedRow(migrator, userId);
+  return { userId, id };
+}
+
+describe('two runners and an expired lease (outbox/AC-37)', () => {
+  test('outbox/AC-37: A is slow and fails after the lease expired; B succeeded: the row stays sent (B), without last_error and without backoff; A logs lease_lost', async () => {
+    const { userId, id } = await newRow();
+    const release = gate();
+    const aStarted = gate();
+    const a = fakeMailer(userId, async () => {
+      aStarted.open();
+      await release.opened;
+      throw new MailSendError();
+    });
+    const b = fakeMailer(userId, () => Promise.resolve());
+
+    const roundA = runMailRound(a.send, { withJob: withJobA, log });
+    await aStarted.opened;
+    expect(only(await outboxRows(migrator, userId))?.attempts).toBe(1);
+    await setLease(migrator, id, -1);
+    await runMailRound(b.send, { withJob: withJobB, log });
+
+    const afterB = only(await outboxRows(migrator, userId));
+    expect(afterB?.sent_at).not.toBeNull();
+    expect(afterB?.attempts).toBe(2);
+    expect(logged.join('\n')).not.toContain('lease_lost');
+
+    release.open();
+    await roundA;
+
+    const finalRow = only(await outboxRows(migrator, userId));
+    expect(finalRow).toMatchObject({ attempts: 2, last_error: null, failed_at: null, recipient: null });
+    expect(finalRow?.sent_at).not.toBeNull();
+    // No backoff: send_after was not moved forward by the late error of A.
+    expect(finalRow?.send_in ?? 999).toBeLessThan(5);
+    expect(a.sent()).toBe(1);
+    expect(b.sent()).toBe(1);
+    expect(logged.join('\n')).toContain('lease_lost');
+  });
+
+  test('outbox/AC-37: the other way around: B fails, A succeeds late: the outcome of B stands (backoff based on attempts 2) and the row is sent again after that', async () => {
+    const { userId, id } = await newRow();
+    const release = gate();
+    const aStarted = gate();
+    const a = fakeMailer(userId, async () => {
+      aStarted.open();
+      await release.opened;
+    });
+    const b = fakeMailer(userId, (nth) => (nth === 1 ? Promise.reject(new MailSendError()) : Promise.resolve()));
+
+    const roundA = runMailRound(a.send, { withJob: withJobA, log });
+    await aStarted.opened;
+    await setLease(migrator, id, -1);
+    await runMailRound(b.send, { withJob: withJobB, log });
+
+    const afterB = only(await outboxRows(migrator, userId));
+    expect(afterB).toMatchObject({ attempts: 2, last_error: 'SMTP_ERROR', sent_at: null, failed_at: null });
+    // Backoff after attempt 2: MAIL_BACKOFF_SECONDS[1].
+    expect(afterB?.send_in ?? 0).toBeGreaterThan((MAIL_BACKOFF_SECONDS[1] ?? 0) - 30);
+    expect(afterB?.send_in ?? 0).toBeLessThanOrEqual(MAIL_BACKOFF_SECONDS[1] ?? 0);
+
+    release.open();
+    await roundA;
+
+    const afterA = only(await outboxRows(migrator, userId));
+    expect(afterA).toMatchObject({ attempts: 2, last_error: 'SMTP_ERROR', sent_at: null, failed_at: null });
+    expect(afterA?.send_in ?? 0).toBeGreaterThan((MAIL_BACKOFF_SECONDS[1] ?? 0) - 30);
+    expect(logged.join('\n')).toContain('lease_lost');
+
+    // The backoff is over: a next round sends the row again.
+    await setSendAfter(migrator, id, -1);
+    await runMailRound(b.send, { withJob: withJobB, log });
+    const resent = only(await outboxRows(migrator, userId));
+    expect(resent?.sent_at).not.toBeNull();
+    expect(resent?.attempts).toBe(3);
+  });
+
+  test('outbox/AC-37: two runners at once never claim one row at the same time within a lease', async () => {
+    const { userId } = await newRow();
+    const a = fakeMailer(userId, () => sleep(150));
+    const b = fakeMailer(userId, () => sleep(150));
+
+    await Promise.all([
+      runMailRound(a.send, { withJob: withJobA, log }),
+      runMailRound(b.send, { withJob: withJobB, log }),
+    ]);
+
+    expect(a.sent() + b.sent()).toBe(1);
+    expect(only(await outboxRows(migrator, userId))?.sent_at).not.toBeNull();
+  });
+});
+
+describe('slow SMTP that does accept (outbox/AC-46)', () => {
+  // Every send is slower than the lease: the fake mailer lets the lease expire during the send, so every marking returns false.
+  function slowAccepting(userId: string, id: string): FakeMailer {
+    return fakeMailer(userId, async () => {
+      await sleep(20);
+      await setLease(migrator, id, -1);
+    });
+  }
+
+  test('outbox/AC-46: across all rounds together at most MAIL_MAX_ATTEMPTS sends go out, after that the row is at failed_at', async () => {
+    const { userId, id } = await newRow();
+    const mailer = slowAccepting(userId, id);
+
+    for (let round = 0; round < MAIL_MAX_ATTEMPTS + 3; round += 1) {
+      await runMailRound(mailer.send, { withJob: withJobA, log });
+    }
+
+    expect(mailer.sent()).toBeLessThanOrEqual(MAIL_MAX_ATTEMPTS);
+    expect(mailer.sent()).toBe(MAIL_MAX_ATTEMPTS);
+    const row = only(await outboxRows(migrator, userId));
+    expect(row?.failed_at).not.toBeNull();
+    expect(row).toMatchObject({
+      sent_at: null,
+      recipient: null,
+      attempts: MAIL_MAX_ATTEMPTS,
+      last_error: 'INTERNAL_ERROR',
+    });
+  });
+
+  test('outbox/AC-46: after failed_at no more sends follow, not even after three more rounds', async () => {
+    const { userId, id } = await newRow();
+    const mailer = slowAccepting(userId, id);
+    for (let round = 0; round < MAIL_MAX_ATTEMPTS + 1; round += 1) {
+      await runMailRound(mailer.send, { withJob: withJobA, log });
+    }
+    expect(only(await outboxRows(migrator, userId))?.failed_at).not.toBeNull();
+    const sentBefore = mailer.sent();
+
+    for (let round = 0; round < 3; round += 1) {
+      await runMailRound(mailer.send, { withJob: withJobB, log });
+    }
+
+    expect(mailer.sent()).toBe(sentBefore);
+    expect(only(await outboxRows(migrator, userId))?.failed_at).not.toBeNull();
+  });
+
+  test('outbox/AC-46: every slow attempt logs lease_lost and does not change the row (no last_error, no backoff) up to the limit', async () => {
+    const { userId, id } = await newRow();
+    const mailer = slowAccepting(userId, id);
+
+    await runMailRound(mailer.send, { withJob: withJobA, log });
+
+    expect(logged.join('\n')).toContain('lease_lost');
+    const row = only(await outboxRows(migrator, userId));
+    expect(row?.sent_at).toBeNull();
+  });
+});

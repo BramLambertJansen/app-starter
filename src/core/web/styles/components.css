@@ -1,0 +1,79 @@
+/* Layer 3: component (framework §7). Sizes every recipe shares (44 px touch target and one focus ring) and the component
+   tokens of the first set (spec app-thema, part A): --<component>-<property>, at most six per component
+   (test/ui/componenttokens.test.ts). An app overrides them in src/web/styles/theme.css on the same selector.
+   Why `:root, [data-app-theme]`: a custom property with var() is computed on the element where it is set and then
+   inherits as a fixed value; that way --control-bg inside a ThemeScope computes with that theme's --background. */
+:root,
+[data-app-theme] {
+  /* An app can set --density-control larger, never smaller than the 44 px touch target (framework §7). */
+  --control-h: max(var(--density-control), 2.75rem);
+  /* Width of the focus ring with a floor of 2 px. The recipes still draw the ring with ring-2 and do not read this token;
+     test/ui/contrast-componenttokens.test.ts guards that it never drops below 2 px. */
+  --focus-ring-width: max(var(--density-focus-ring), 2px);
+  --focus-ring-offset: 2px;
+
+  --button-radius: calc(var(--radius) - 2px);
+  --button-font-weight: var(--weight-medium);
+  --button-padding-x: calc(var(--density-space) * 4);
+  /* Only variants with a border (outline) use it. */
+  --button-border-width: 1px;
+  /* While the button has focus, the focus ring (ring-2) replaces the shadow: an app shadow is briefly gone then. */
+  --button-shadow: none;
+  --button-text-transform: none;
+
+  --control-radius: calc(var(--radius) - 2px);
+  --control-border-width: 1px;
+  --control-bg: var(--background);
+  --control-fg: var(--foreground);
+  --control-padding-x: calc(var(--density-space) * 3);
+
+  --card-radius: var(--radius);
+  --card-shadow: 0 1px 2px 0 oklch(0 0 0 / 0.05);
+  --card-border-width: 1px;
+  --card-padding-y: calc(var(--density-space) * 6);
+
+  --dialog-radius: var(--radius);
+  --dialog-shadow: 0 10px 15px -3px oklch(0 0 0 / 0.1), 0 4px 6px -4px oklch(0 0 0 / 0.1);
+  --dialog-max-width: 32rem;
+
+  --table-header-bg: var(--muted);
+  --table-header-fg: var(--muted-foreground);
+  --table-row-border: 1px;
+  --table-cell-padding-y: calc(var(--density-space) * 2);
+
+  --badge-radius: calc(var(--radius) - 2px);
+  --badge-font-weight: var(--weight-medium);
+
+  /* A border under the selected tab; default 0 (the background marks the choice). */
+  --tabs-indicator-width: 0px;
+  --tabs-radius: calc(var(--radius) - 2px);
+
+  --notice-radius: calc(var(--radius) - 2px);
+  --notice-border-width: 1px;
+
+  --toast-radius: calc(var(--radius) - 2px);
+  --toast-shadow: 0 4px 6px -1px oklch(0 0 0 / 0.1), 0 2px 4px -2px oklch(0 0 0 / 0.1);
+
+  /* Shells (spec schillen): sizes of SidebarShell, TopbarShell and ShellFrame. The default is the layout from before the
+     tokens; --shell-content-max none = no maximum width for main. From md the content padding is one and a half times
+     --shell-content-padding. */
+  --shell-sidebar-width: 16rem;
+  --shell-topbar-height: 3.5rem;
+  --shell-content-max: none;
+  --shell-content-padding: calc(var(--density-space) * 4);
+  --shell-nav-gap: calc(var(--density-space) * 1);
+  --shell-border-width: 1px;
+}
+
+/* Fixed values without derivation: layers and the QR code do not depend on a theme. */
+:root {
+  /* Layers (z-sticky … z-toast), strictly ascending; <dialog> is in the top layer and needs no z-index. */
+  --layer-sticky: 10;
+  --layer-dropdown: 20;
+  --layer-overlay: 30;
+  --layer-modal: 40;
+  --layer-toast: 50;
+  /* QR code: always dark on light, also in the dark theme (scanners read inverted codes poorly). */
+  --qr-dark: var(--p-black);
+  --qr-light: var(--p-white);
+}

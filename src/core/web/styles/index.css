@@ -1,0 +1,265 @@
+/* Tokens and Tailwind (framework §7). In @theme Tailwind's colour, radius, shadow, font, text size and weight are
+   removed, as is the easing: only the tokens below exist (bg-red-500, text-xs, font-bold and ease-in
+   do not exist). test/ui/semantische-tokens-3b.test.ts (AC-15) blocks bare numbers such as z-50 and duration-200. Dark mode via [data-theme=dark]. */
+@import 'tailwindcss';
+@import './primitives.css';
+@import './components.css';
+@import './semantic.css';
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@theme inline {
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --font-*: initial;
+  --font-weight-*: initial;
+  --text-*: initial;
+  --ease-*: initial;
+
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 1px 2px 0 oklch(0 0 0 / 0.05);
+  --shadow-md: 0 4px 6px -1px oklch(0 0 0 / 0.1), 0 2px 4px -2px oklch(0 0 0 / 0.1);
+  --shadow-lg: 0 10px 15px -3px oklch(0 0 0 / 0.1), 0 4px 6px -4px oklch(0 0 0 / 0.1);
+
+  --font-sans: var(--font-family-sans);
+  --font-mono: var(--font-family-mono);
+  --default-font-family: var(--font-family-sans);
+  --default-mono-font-family: var(--font-family-mono);
+
+  --text-sm: var(--type-sm);
+  --text-sm--line-height: var(--type-sm-leading);
+  --text-base: var(--type-base);
+  --text-base--line-height: var(--type-base-leading);
+  --text-lg: var(--type-lg);
+  --text-lg--line-height: var(--type-lg-leading);
+  --text-xl: var(--type-xl);
+  --text-xl--line-height: var(--type-xl-leading);
+  --text-2xl: var(--type-2xl);
+  --text-2xl--line-height: var(--type-2xl-leading);
+
+  --font-weight-normal: var(--weight-normal);
+  --font-weight-medium: var(--weight-medium);
+  --font-weight-semibold: var(--weight-semibold);
+
+  --spacing: var(--density-space);
+  --spacing-control: var(--control-h);
+
+  --z-index-sticky: var(--layer-sticky);
+  --z-index-dropdown: var(--layer-dropdown);
+  --z-index-overlay: var(--layer-overlay);
+  --z-index-modal: var(--layer-modal);
+  --z-index-toast: var(--layer-toast);
+
+  /* Component tokens (components.css, spec app-thema) where Tailwind has a namespace; border width, text case,
+     the shadow of Button and the colour pairs are @utility rules at the bottom. */
+  --radius-button: var(--button-radius);
+  --radius-control: var(--control-radius);
+  --radius-card: var(--card-radius);
+  --radius-dialog: var(--dialog-radius);
+  --radius-badge: var(--badge-radius);
+  --radius-tabs: var(--tabs-radius);
+  --radius-notice: var(--notice-radius);
+  --radius-toast: var(--toast-radius);
+  --shadow-card: var(--card-shadow);
+  --shadow-dialog: var(--dialog-shadow);
+  --shadow-toast: var(--toast-shadow);
+  --font-weight-button: var(--button-font-weight);
+  --font-weight-badge: var(--badge-font-weight);
+  --spacing-button-x: var(--button-padding-x);
+  --spacing-control-x: var(--control-padding-x);
+  --spacing-card-y: var(--card-padding-y);
+  --spacing-table-cell-y: var(--table-cell-padding-y);
+  --container-dialog: var(--dialog-max-width);
+  --spacing-shell-topbar: var(--shell-topbar-height);
+  --spacing-shell-content: var(--shell-content-padding);
+  --spacing-shell-nav: var(--shell-nav-gap);
+  /* Not --container-shell-content: with an equal name max-w-* picks --spacing-* first, so main would get the width of the
+     padding. */
+  --container-shell-main: var(--shell-content-max);
+
+  --transition-duration-fast: var(--motion-fast);
+  --transition-duration-normal: var(--motion-normal);
+  --ease-standard: var(--motion-ease-standard);
+  --ease-out: var(--motion-ease-out);
+  --default-transition-duration: var(--motion-fast);
+  --default-transition-timing-function: var(--motion-ease-standard);
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  /* An open dialog locks scrolling without an inline <style> (CSP style-src 'self', framework §6). */
+  body:has(dialog[open]) {
+    overflow: hidden;
+  }
+
+  dialog::backdrop {
+    background-color: oklch(0 0 0 / 0.5);
+  }
+
+  /* Transitions 0s: no transition starts any more. 0.01ms would start one on every element (transition-property defaults
+     to `all`), so every style change shows the old value until the next frame (lesson PR #1054). Animations keep 0.01ms:
+     Radix Presence waits for animationend before it removes a menu. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after,
+    ::backdrop {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0s !important;
+    }
+  }
+}
+
+/* Component tokens without a Tailwind namespace (spec app-thema, owner 2026-11-24): border width, text case, the
+   shadow of Button and the colour pairs of a component (a --color-* in @theme would count them as a semantic token).
+   `border-card` is already the card colour, hence `border-card-width`. shadow-button sets box-shadow directly (not
+   via --tw-shadow): that way no value of --button-shadow, `none` included, can invalidate the focus ring; on focus
+   the ring replaces the shadow. */
+@utility border-button {
+  border-width: var(--button-border-width);
+}
+
+@utility shadow-button {
+  box-shadow: var(--button-shadow);
+}
+
+@utility case-button {
+  text-transform: var(--button-text-transform);
+}
+
+@utility border-control {
+  border-width: var(--control-border-width);
+}
+
+@utility bg-control {
+  background-color: var(--control-bg);
+}
+
+@utility text-control {
+  color: var(--control-fg);
+}
+
+@utility border-card-width {
+  border-width: var(--card-border-width);
+}
+
+@utility bg-table-header {
+  background-color: var(--table-header-bg);
+}
+
+@utility text-table-header {
+  color: var(--table-header-fg);
+}
+
+@utility border-table-row {
+  border-bottom-width: var(--table-row-border);
+}
+
+@utility border-tabs-indicator {
+  border-bottom-width: var(--tabs-indicator-width);
+}
+
+@utility border-notice {
+  border-width: var(--notice-border-width);
+}
+
+/* Shell tokens without a Tailwind namespace (spec schillen): the column width of the sidebar, the borders of bar and sidebar and
+   the wider content padding from md (one and a half times --shell-content-padding, equal to the padding before the tokens). */
+@utility grid-cols-shell-sidebar {
+  grid-template-columns: var(--shell-sidebar-width) 1fr;
+}
+
+@utility border-shell-b {
+  border-bottom-width: var(--shell-border-width);
+}
+
+@utility border-shell-e {
+  border-inline-end-width: var(--shell-border-width);
+}
+
+@utility p-shell-content-wide {
+  padding: calc(var(--shell-content-padding) * 1.5);
+}
+
+@utility px-shell-content-wide {
+  padding-inline: calc(var(--shell-content-padding) * 1.5);
+}
+
+/* Sizes and transitions of the kit itself without a token (spec app-thema, part B: no arbitrary values in the kit, rail
+   klassen-kit). The same values as the arbitrary classes before them. The transitions follow the shape of Tailwind's
+   transition-*: property plus the default duration and curve, which duration-* and ease-* override. */
+@utility w-dialog-modal {
+  width: calc(100% - 2rem);
+}
+
+@utility max-w-dialog-sheet {
+  max-width: calc(100% - 3rem);
+}
+
+@utility transition-dialog-sheet {
+  transition-property: translate, overlay, display;
+  transition-timing-function: var(--tw-ease, var(--motion-ease-standard));
+  transition-duration: var(--tw-duration, var(--motion-fast));
+}
+
+@utility transition-dialog-backdrop {
+  transition-property: opacity, overlay, display;
+  transition-timing-function: var(--tw-ease, var(--motion-ease-standard));
+  transition-duration: var(--tw-duration, var(--motion-fast));
+}
+
+/* The QR code is always dark on light (--qr-*, components.css). */
+@utility fill-qr-light {
+  fill: var(--qr-light);
+}
+
+@utility fill-qr-dark {
+  fill: var(--qr-dark);
+}

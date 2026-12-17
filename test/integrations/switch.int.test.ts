@@ -1,0 +1,168 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { z } from 'zod';
+import { beginTestDb, createPool, type TestDb, type TestUser } from '../../src/core/api/db/testing.ts';
+import { AppError } from '../../src/core/api/errors.ts';
+import { createApp } from '../../src/core/api/http/create-app.ts';
+import {
+  readSwitch,
+  registerIntegrations,
+  type IntegrationClient,
+  type SwitchReading,
+} from '../../src/core/api/integrations/index.ts';
+import { guardWithUser, OutboundUsageError } from '../../src/core/api/outbound/index.ts';
+import { startFakePartner, type FakePartner } from '../../src/core/api/outbound/testing.ts';
+import { createRouteKit } from '../../src/core/api/route/kit.ts';
+import { defineAuditActions } from '../../src/core/shared/audit.ts';
+import { definePermissions } from '../../src/core/shared/can.ts';
+import { baseRoles } from '../../src/core/shared/roles.ts';
+import { createContracts } from '../../src/core/shared/contract.ts';
+import { required } from '../auth/harness.ts';
+
+// Spec koppelingsregister: the reading in a real withUser (via createApp and via guardWithUser, so under the marker),
+// AC-3 on the client side (no row = off, no call) and the route part of AC-2 (503 with exactly
+// `{ code, requestId }`). Real database via the test kit (`pnpm test:db`); only the partner is faked (R-EXC-07).
+// Each run uses its own integration name: without a row in app.integration_switches it is off (OV-2).
+
+const pool = createPool(required('MIGRATOR_DATABASE_URL'));
+afterAll(async () => {
+  await pool.end();
+});
+
+const TRAITS = {
+  auth: 'none',
+  direction: ['read'],
+  cadence: ['on-demand'],
+  sensitivity: 'normal',
+  cost: 'free',
+  source: 'partner',
+} as const;
+
+const ping = {
+  requestId: 'r-integration',
+  method: 'GET',
+  path: '/ping',
+  schema: z.object({ id: z.string() }),
+} as const;
+
+// What the routes of this test leave behind; each test sets it again.
+interface State {
+  name: string;
+  reading: SwitchReading | null;
+  error: unknown;
+}
+const state: State = { name: '', reading: null, error: null };
+const readingFromRoute = (): SwitchReading => {
+  if (state.reading === null) throw new Error('test: the route did not read');
+  return state.reading;
+};
+
+let db: TestDb;
+let partner: FakePartner;
+let client: IntegrationClient;
+beforeEach(async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  db = await beginTestDb(pool);
+  partner = await startFakePartner({ 'GET /ping': { status: 200, json: { id: 'pong' } } });
+  Object.assign(state, { name: `no-row-${randomUUID().slice(0, 8)}`, reading: null, error: null });
+  client = registerIntegrations([{ name: state.name, hosts: ['127.0.0.1'], traits: TRAITS }]).client(state.name, {
+    baseUrl: partner.url,
+    appEnv: 'test',
+    log: () => undefined,
+  });
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await partner.close();
+  await db.rollback();
+});
+
+const permissions = definePermissions(baseRoles, { 'notes:write': { roles: ['user', 'admin'] } });
+const { defineContract } = createContracts(permissions);
+const { defineRoute } = createRouteKit({ permissions, audit: defineAuditActions({}) });
+const contractFor = (path: `/${string}`) =>
+  defineContract({ method: 'POST', path, input: z.object({}).strict(), output: z.null(), permission: 'notes:write' });
+
+const readInRoute = defineRoute(contractFor('/koppeling/lezen'), async ({ tx }) => {
+  state.reading = await readSwitch(tx, state.name);
+  return null;
+});
+const upstreamFailure = defineRoute(contractFor('/koppeling/uit'), () => {
+  throw state.error;
+});
+
+function post(user: TestUser, path: string): Promise<Response> {
+  const app = createApp({
+    appOrigin: 'http://localhost:5173',
+    auth: user.auth,
+    withUser: db.withUser,
+    routes: [readInRoute, upstreamFailure],
+  });
+  return app.fetch(
+    new Request(`http://localhost/api${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+      body: '{}',
+    }),
+  );
+}
+
+const failure = async (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => null,
+    (reason: unknown) => reason,
+  );
+
+describe('koppelingsregister: reading in a real withUser', () => {
+  test('koppelingsregister/AC-3: a route reads via createApp; without a row the integration is off and call makes no call', async () => {
+    const user = await db.asUser('user');
+
+    const response = await post(user, '/koppeling/lezen');
+
+    expect(response.status).toBe(200);
+    const reading = readingFromRoute();
+    expect([reading.name, reading.enabled]).toStrictEqual([state.name, false]);
+    const error = await failure(client.call(reading, ping));
+    expect(error).toBeInstanceOf(AppError);
+    expect(error).toMatchObject({ code: 'UPSTREAM_UNAVAILABLE' });
+    expect(partner.calls('GET /ping')).toBe(0);
+  });
+
+  test('koppelingsregister/AC-3: a withUser with guardWithUser reads; without a row off, no call', async () => {
+    const user = await db.asUser('user');
+    const guarded = guardWithUser(db.withUser);
+
+    const reading = await guarded(user.actor, async (tx) => readSwitch(tx, state.name), { requestId: 'r-read' });
+
+    expect([reading.name, reading.enabled]).toStrictEqual([state.name, false]);
+    await expect(client.call(reading, ping)).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE' });
+    expect(partner.calls('GET /ping')).toBe(0);
+  });
+
+  test('koppelingsregister/AC-5: a withUser without a marker may not read (OutboundUsageError)', async () => {
+    const user = await db.asUser('user');
+
+    const error = await failure(db.withUser(user.actor, async (tx) => readSwitch(tx, state.name)));
+
+    expect(error).toBeInstanceOf(OutboundUsageError);
+  });
+});
+
+describe('koppelingsregister/AC-2: a route with the error of an integration that is off', () => {
+  test('koppelingsregister/AC-2: the test route responds 503 with exactly { code, requestId }', async () => {
+    const user = await db.asUser('user');
+    const guarded = guardWithUser(db.withUser);
+    const reading = await guarded(user.actor, async (tx) => readSwitch(tx, state.name), { requestId: 'r-read' });
+    state.error = await failure(client.call(reading, ping));
+    expect(state.error).toBeInstanceOf(AppError);
+
+    const response = await post(user, '/koppeling/uit');
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toStrictEqual({
+      code: 'UPSTREAM_UNAVAILABLE',
+      requestId: response.headers.get('x-request-id'),
+    });
+    expect(partner.calls('GET /ping')).toBe(0);
+  });
+});

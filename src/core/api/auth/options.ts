@@ -1,0 +1,246 @@
+import type { BetterAuthOptions } from 'better-auth';
+import { twoFactor } from 'better-auth/plugins/two-factor';
+import type { Pool } from 'pg';
+import type { SendMail } from '../mail/smtp.ts';
+import { createHooks } from './hooks.ts';
+import { createAccountLifecycle, type AccountLifecycle } from './account-lifecycle.ts';
+import { createMailing, type Mailing } from './mailing.ts';
+import { createClaimOnce } from './one-time-use.ts';
+import { createResetSessionBump, createSendResetPassword } from './reset-password.ts';
+import type { TestPasswordHashing } from './password-hashing.ts';
+import { createInviteeGuard } from './revoke-invitation.ts';
+import {
+  AUTH_RATE_LIMIT_WINDOW_SECONDS,
+  EMAIL_CHANGE_TTL_SECONDS,
+  INVITATION_TTL_SECONDS,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  SESSION_FRESH_SECONDS,
+  SESSION_IDLE_SECONDS,
+  SESSION_REFRESH_SECONDS,
+} from '../../shared/limits.ts';
+
+export interface Invitation {
+  readonly email: string;
+  readonly name: string;
+  // Link to the screen "Wachtwoord instellen" of the SPA, with the one-time token.
+  readonly url: string;
+}
+
+export interface AuthConfig {
+  // Exactly APP_ORIGIN (framework §6: AUTH_BASE_URL = APP_ORIGIN); Better Auth sits under /api/auth.
+  readonly origin: string;
+  readonly secret: string;
+  readonly sendInvitation: (invitation: Invitation) => Promise<void>;
+  // Without it: no header at all is trusted (no spoofable x-forwarded-for); locally Better Auth falls back to
+  // 127.0.0.1.
+  readonly clientIpHeader?: string | undefined;
+  // The mails of an email change (spec eigen-account). Without it changeEmail is off.
+  readonly sendMail?: SendMail | undefined;
+  // Name in those mails; without it the host name of the origin (core does not know the name of the app).
+  readonly appName?: string | undefined;
+  readonly loginRequiresMfa?: ((userId: string) => Promise<boolean>) | undefined;
+  // Spec test-password-hashing: only tests pass this (the test module of this folder); without it Better Auth's default
+  // scrypt applies.
+  readonly passwordHashing?: TestPasswordHashing | undefined;
+}
+
+const NO_TRUSTED_IP_HEADER = 'x-template-no-ip-header';
+
+export const AUTH_BASE_PATH = '/api/auth';
+export const INVITATION_PATH = '/uitnodiging';
+
+// Link to /uitnodiging; a reset link gets `&soort=reset` (spec accountbeheer-uitbreiding: title and error code follow
+// soort).
+function invitationLink(origin: string, token: string, soort: 'uitnodiging' | 'reset'): string {
+  const base = `${origin}${INVITATION_PATH}?token=${encodeURIComponent(token)}`;
+  return soort === 'reset' ? `${base}&soort=reset` : base;
+}
+
+// Publicly closed (ADR 0043): 404 in the router; internal calls via auth.api.* keep working. disabledPaths compares
+// literally, so a path with a parameter is listed separately in DISABLED_PREFIXES (caught in authHandler).
+export const DISABLED_PREFIXES: readonly string[] = ['/reset-password/'];
+export const DISABLED_PATHS: readonly string[] = [
+  '/sign-up/email',
+  '/request-password-reset',
+  '/two-factor/send-otp',
+  '/two-factor/verify-otp',
+  // ADR 0113: verify-backup-code and generate-backup-codes are open; reading the codes stays closed.
+  '/two-factor/view-backup-codes',
+  // Spec eigen-account: name, sessions and email confirmation via own routes (zod, limits.ts, no tokens to the
+  // browser).
+  '/update-user',
+  '/update-session',
+  '/list-sessions',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  // Deleting your own account stays out of scope (spec eigen-account); deleting is an admin action (ADR 0051).
+  '/delete-user',
+  // Anonymous; would mail every account with emailVerified = false (every invitation) as soon as sendVerificationEmail
+  // exists.
+  '/send-verification-email',
+  // GET; confirming goes via the own POST route (framework §6: a GET link confirms with a POST).
+  '/verify-email',
+];
+
+// __Host-: only Secure, Path=/ and without Domain (ADR 0041). Better Auth would itself put __Secure- in front; so
+// useSecureCookies is off and every cookie sets `secure: true` itself.
+const HOST_COOKIES = ['session_token', 'session_data', 'dont_remember', 'two_factor'] as const;
+const cookies = Object.fromEntries(
+  HOST_COOKIES.map((name) => [name, { name: `__Host-auth.${name}`, attributes: { secure: true, path: '/' } }]),
+);
+
+interface AccountHookContext {
+  readonly context: {
+    readonly internalAdapter: { updateUser: (userId: string, data: { emailVerified: boolean }) => Promise<unknown> };
+  };
+}
+
+// ADR 0043: blockedAt = time of blocking. Only app.set_account_blocked writes the column; Better Auth reads it along.
+const USER_FIELDS = {
+  blockedAt: { type: 'date', required: false, input: false, fieldName: 'blocked_at' },
+  deactivatedAt: { type: 'date', required: false, input: false, fieldName: 'deactivated_at' },
+  lastLoginAt: { type: 'date', required: false, input: false, returned: false, fieldName: 'last_login_at' },
+  sessionVersion: { type: 'number', required: true, input: false, defaultValue: 0, fieldName: 'session_version' },
+} as const;
+
+// Step 1 goes to the old address, step 2 to the new one (user.email is then the new address); the links point to the
+// SPA.
+function emailChangeOptions(mailing: Mailing | null) {
+  if (mailing === null) return { user: { additionalFields: USER_FIELDS } };
+  return {
+    user: {
+      additionalFields: USER_FIELDS,
+      changeEmail: {
+        enabled: true,
+        sendChangeEmailConfirmation: ({ user, newEmail, token }: ChangeConfirmation) =>
+          mailing.confirmOld(user, newEmail, token),
+      },
+    },
+    emailVerification: {
+      expiresIn: EMAIL_CHANGE_TTL_SECONDS,
+      sendVerificationEmail: ({ user, token }: { user: MailUser; token: string }) => mailing.verifyNew(user, token),
+    },
+  };
+}
+
+interface MailUser {
+  readonly name: string;
+  readonly email: string;
+}
+
+interface ChangeConfirmation {
+  readonly user: MailUser;
+  readonly newEmail: string;
+  readonly token: string;
+}
+
+// Inviting and the reset link use the reset flow (ADR 0043): the mail goes to the screen in the SPA, not to the
+// GET redirect. With a credential the reset mail (1 hour), otherwise the invitation (reset-password.ts).
+function emailAndPasswordOptions(config: AuthConfig, database: Pool, mailing: Mailing | null) {
+  const hashing = config.passwordHashing;
+  return {
+    // Without passwordHashing there is no `password` key, so Better Auth's default applies (spec test-password-hashing).
+    ...(hashing === undefined ? {} : { password: { hash: hashing.hash, verify: hashing.verify } }),
+    enabled: true,
+    minPasswordLength: MIN_PASSWORD_LENGTH,
+    maxPasswordLength: MAX_PASSWORD_LENGTH,
+    resetPasswordTokenExpiresIn: INVITATION_TTL_SECONDS,
+    revokeSessionsOnPasswordReset: true,
+    sendResetPassword: createSendResetPassword({
+      database,
+      mailing,
+      linkFor: (token, soort) => invitationLink(config.origin, token, soort),
+      sendInvitation: config.sendInvitation,
+    }),
+  } satisfies BetterAuthOptions['emailAndPassword'];
+}
+
+// database: a pg pool as auth_service (search_path better_auth, only DML on that schema, ADR 0041).
+export function createAuthOptions(config: AuthConfig, database: Pool, guardPool: Pool) {
+  const mailing = createMailing(config);
+  const lifecycle = createAccountLifecycle(database, config.loginRequiresMfa);
+  return {
+    ...emailChangeOptions(mailing),
+    baseURL: config.origin,
+    basePath: AUTH_BASE_PATH,
+    secret: config.secret,
+    database,
+    trustedOrigins: [config.origin],
+    disabledPaths: [...DISABLED_PATHS],
+    emailAndPassword: emailAndPasswordOptions(config, database, mailing),
+    session: {
+      expiresIn: SESSION_IDLE_SECONDS,
+      updateAge: SESSION_REFRESH_SECONDS,
+      freshAge: SESSION_FRESH_SECONDS,
+      cookieCache: { enabled: false },
+      additionalFields: {
+        sessionVersion: {
+          type: 'number',
+          input: false,
+          required: true,
+          defaultValue: 0,
+          fieldName: 'session_version',
+        },
+        sessionStrength: {
+          type: 'string',
+          input: false,
+          required: true,
+          defaultValue: 'password',
+          fieldName: 'session_strength',
+        },
+      },
+    },
+    // The default window made explicit (spec achtergrondtaken, OV-A4): the cleanup period AUTH_RATE_LIMIT_KEEP_SECONDS
+    // depends on it.
+    rateLimit: { enabled: true, storage: 'database', window: AUTH_RATE_LIMIT_WINDOW_SECONDS },
+    advanced: {
+      useSecureCookies: false,
+      cookies,
+      ipAddress: { ipAddressHeaders: [config.clientIpHeader ?? NO_TRUSTED_IP_HEADER] },
+    },
+    hooks: createHooks(mailing, Date.now, {
+      lifecycle,
+      claimOnce: createClaimOnce(database),
+      resetSessionBump: createResetSessionBump(database),
+    }),
+    databaseHooks: createDatabaseHooks(lifecycle, createInviteeGuard(guardPool)),
+    plugins: [twoFactor({ issuer: new URL(config.origin).hostname })],
+    telemetry: { enabled: false },
+  } satisfies BetterAuthOptions;
+}
+
+function createDatabaseHooks(
+  lifecycle: AccountLifecycle,
+  inviteeGuard: (account: { providerId: string; userId: string }) => Promise<void>,
+) {
+  return {
+    session: { create: { before: lifecycle.beforeSession } },
+    verification: {
+      create: {
+        before: async (verification, ctx) => {
+          if (!ctx) return;
+          await lifecycle.bindChallenge(verification, ctx.context, (data) =>
+            ctx.context.internalAdapter.createVerificationValue(data),
+          );
+        },
+      },
+    },
+    // An invited user has no credential account; it only comes into being when they set their password via the link.
+    // That proves the email address (ADR 0043).
+    account: {
+      create: {
+        // Spec accountbeheer-uitbreiding: a revoked invitation gives INVALID_TOKEN, not 23503 (revoke-invitation.ts).
+        before: async (account) => {
+          await inviteeGuard(account);
+        },
+        // Outside a request (seed, admin:create) Better Auth 1.7.7 passes `undefined` here, despite the type `| null`.
+        after: async (account, ctx: AccountHookContext | null | undefined) => {
+          if (account.providerId !== 'credential' || ctx === null || ctx === undefined) return;
+          await ctx.context.internalAdapter.updateUser(account.userId, { emailVerified: true });
+        },
+      },
+    },
+  } satisfies NonNullable<BetterAuthOptions['databaseHooks']>;
+}

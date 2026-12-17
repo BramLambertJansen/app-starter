@@ -1,0 +1,5 @@
+/* Entry point of the styles (main.tsx): core tokens and Tailwind, then the app theme. */
+@import '../../core/web/styles/index.css';
+@import './theme.css';
+
+@source '../..';

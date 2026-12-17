@@ -1,0 +1,206 @@
+-- app.retention and app.retention_cutoff (spec achtergrondtaken, deel A: jobs/AC-1, jobs/AC-2, jobs/AC-3, jobs/AC-5;
+-- ADR 0051 point 14): table, CHECKs, grants, policy by name, catalogue rows and the cutoff function. All in one
+-- rolled-back transaction. Everything that touches the new objects is text in an assert, so a missing migration shows
+-- up as a failing assert and not as an aborted script. The helpers switch role per call (like the test kit);
+-- pgTAP itself is never called as app_definer or app_authenticated.
+begin;
+set search_path = tap, public;
+select plan(20);
+
+-- Runs SQL as a role and returns '00000' (succeeded) or 'sqlstate|message'; the error rolls back only this statement.
+create function pg_temp.try_as(p_role text, p_sql text) returns text language plpgsql as $$
+declare v_result text;
+begin
+  execute format('set local role %I', p_role);
+  begin
+    execute p_sql;
+    v_result := '00000';
+  exception when others then
+    v_result := sqlstate || '|' || sqlerrm;
+  end;
+  reset role;
+  return v_result;
+end $$;
+
+-- Same for a query with one value; an error gives 'ERROR sqlstate'.
+create function pg_temp.query_as(p_role text, p_sql text) returns text language plpgsql as $$
+declare v_result text;
+begin
+  execute format('set local role %I', p_role);
+  begin
+    execute p_sql into v_result;
+  exception when others then
+    v_result := 'ERROR ' || sqlstate;
+  end;
+  reset role;
+  return v_result;
+end $$;
+
+-- A table without a row in app.retention, for the cutoff refusal and the CHECK tests.
+create table app.retention_probe (id integer, t timestamptz);
+
+-- AC-1: the table, RLS on and forced, the columns, the primary key.
+select is(to_regclass('app.retention')::text, 'app.retention', 'app.retention: the table exists in schema app');
+select results_eq(
+  $$select c.relrowsecurity, c.relforcerowsecurity, c.relowner::regrole::text
+    from pg_catalog.pg_class c where c.oid = to_regclass('app.retention')$$,
+  $$values (true, true, 'app_migrator')$$,
+  'app.retention: RLS on and forced, owner app_migrator (AC-1)'
+);
+select results_eq(
+  $$select a.attname::text collate "default", pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull
+    from pg_catalog.pg_attribute a
+    where a.attrelid = to_regclass('app.retention') and a.attnum > 0 and not a.attisdropped order by a.attnum$$,
+  $$values ('table_name', 'regclass', true), ('time_column', 'text', false), ('keep', 'interval', false),
+           ('purger', 'text', true), ('reason', 'text', true)$$,
+  'app.retention: columns table_name regclass, time_column text, keep interval, purger text and reason text (AC-1)'
+);
+select results_eq(
+  $$select a.attname::text collate "default"
+    from pg_catalog.pg_constraint k
+    join pg_catalog.pg_attribute a on a.attrelid = k.conrelid and a.attnum = any (k.conkey)
+    where k.conrelid = to_regclass('app.retention') and k.contype = 'p'$$,
+  $$values ('table_name')$$,
+  'app.retention: table_name is the primary key (AC-1)'
+);
+
+-- AC-1: only select for app_definer; nothing for the API roles and PUBLIC.
+select results_eq(
+  $$select coalesce(g.rolname, 'PUBLIC')::text collate "default", a.privilege_type::text
+    from pg_catalog.pg_class c
+    cross join lateral pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a
+    left join pg_catalog.pg_roles g on g.oid = a.grantee
+    where c.oid = to_regclass('app.retention') and a.grantee <> c.relowner order by 1, 2$$,
+  $$values ('app_definer', 'SELECT')$$,
+  'app.retention: the table grants are only select for app_definer (AC-1)'
+);
+select is(
+  (select count(*)::integer
+   from (values ('app_authenticated'), ('api_user'), ('auth_service')) r (rolname)
+   cross join (values ('select'), ('insert'), ('update'), ('delete'), ('truncate'), ('references'), ('trigger')) p (recht)
+   where coalesce(pg_catalog.has_table_privilege(r.rolname, to_regclass('app.retention'), p.recht), true)
+      or case when p.recht in ('select', 'insert', 'update', 'references')
+              then coalesce(pg_catalog.has_any_column_privilege(r.rolname, to_regclass('app.retention'), p.recht), true)
+              else false end),
+  0,
+  'app.retention: app_authenticated, api_user and auth_service have no privilege at all (AC-1)'
+);
+select results_eq(
+  $$select p.policyname::text collate "default", p.cmd::text collate "default", p.roles::text collate "default", p.permissive::text collate "default", p.qual::text collate "default"
+    from pg_catalog.pg_policies p where p.schemaname = 'app' and p.tablename = 'retention'$$,
+  $$values ('retention_definer_select', 'SELECT', '{app_definer}', 'PERMISSIVE', 'true')$$,
+  'retention_definer_select: exactly one policy, for select to app_definer using (true) (AC-1)'
+);
+
+-- AC-2: who sees what.
+select is(
+  pg_temp.query_as('app_definer', $q$select count(*)::text from app.retention
+    where table_name = any (array['app.retention', 'public.user_roles', 'app.audit_log', 'app.rate_limits', 'better_auth.session', 'better_auth.verification', 'better_auth."rateLimit"', 'better_auth."user"', 'better_auth.account', 'better_auth."twoFactor"']::regclass[])$q$),
+  '10',
+  'retention_definer_select: as app_definer the ten core rows are visible (AC-2; an app adds its own rows)'
+);
+select is(
+  left(pg_temp.try_as('app_authenticated', 'select * from app.retention'), 5),
+  '42501',
+  'retention_definer_select: as app_authenticated select fails with 42501 (AC-2)'
+);
+
+-- AC-3: exactly the rows from the spec. keep is compared as readable text (otherwise 60 seconds is 00:01:00).
+select is(
+  pg_temp.query_as(
+    'app_definer',
+    $q$select string_agg(l, E'\n' order by l collate "C")
+       from (select format('%I.%I|%s|%s|%s', n.nspname, c.relname, coalesce(r.time_column, '-'),
+                    case when r.keep is null then 'null' when r.keep = interval '1 year' then '1 year'
+                         when r.keep = interval '7 days' then '7 days' when r.keep = interval '60 seconds' then '60 seconds'
+                         when r.keep = interval '0' then '0' else r.keep::text end, r.purger) as l
+             from app.retention r
+             join pg_catalog.pg_class c on c.oid = r.table_name
+             join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+             where r.table_name = any (array['app.retention', 'public.user_roles', 'app.audit_log', 'app.rate_limits', 'better_auth.session', 'better_auth.verification', 'better_auth."rateLimit"', 'better_auth."user"', 'better_auth.account', 'better_auth."twoFactor"']::regclass[])) s$q$
+  ),
+  (select string_agg(l, E'\n' order by l collate "C") from unnest(array[
+    'app.retention|-|null|app',
+    'public.user_roles|-|null|app',
+    'app.audit_log|at|1 year|app',
+    'app.rate_limits|window_start|60 seconds|app',
+    'better_auth.session|createdAt|7 days|auth',
+    'better_auth.verification|expiresAt|0|auth',
+    'better_auth."rateLimit"|lastRequest|60 seconds|auth',
+    'better_auth."user"|-|null|auth',
+    'better_auth.account|-|null|auth',
+    'better_auth."twoFactor"|-|null|auth'
+  ]) l),
+  'app.retention: the ten core rows from the spec exist with that time_column, keep and purger (AC-3; rows of an app do not count)'
+);
+
+-- AC-5: app.retention_cutoff.
+select is(
+  pg_temp.query_as('app_definer', $q$select (app.retention_cutoff('app.audit_log') = pg_catalog.now() - interval '1 year')::text$q$),
+  'true',
+  'app.retention_cutoff: for app.audit_log it is now() - 1 year (AC-5)'
+);
+select is(
+  pg_temp.query_as('app_definer', $q$select app.retention_cutoff('public.user_roles')::text$q$),
+  '-infinity',
+  'app.retention_cutoff: for public.user_roles (keep null) it is -infinity (AC-5)'
+);
+select is(
+  left(pg_temp.try_as('app_definer', $q$select app.retention_cutoff('app.retention_probe')$q$), 5),
+  '22023',
+  'app.retention_cutoff: a table without a row gives 22023 (AC-5)'
+);
+select results_eq(
+  $$select p.proowner::regrole::text collate "default", p.prosecdef, p.proconfig @> array['search_path=""'], p.provolatile::text collate "default",
+           p.prorettype::regtype::text collate "default", l.lanname::text collate "default",
+           (select count(*)::integer from pg_catalog.pg_proc o join pg_catalog.pg_namespace n on n.oid = o.pronamespace
+            where n.nspname = 'app' and o.proname = 'retention_cutoff')
+    from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid = p.prolang
+    where p.oid = to_regprocedure('app.retention_cutoff(regclass)')$$,
+  $$values ('app_definer', true, true, 's', 'timestamp with time zone', 'plpgsql', 1)$$,
+  'app.retention_cutoff: security definer of app_definer, search_path empty, stable, plpgsql, no overload'
+);
+select results_eq(
+  $$select r.rolname, pg_catalog.has_function_privilege(r.rolname, to_regprocedure('app.retention_cutoff(regclass)'), 'execute')
+    from (values ('app_authenticated'), ('api_user'), ('auth_service'), ('public'), ('app_definer')) r (rolname)
+    order by r.rolname collate "C"$$,
+  $$values ('api_user', false), ('app_authenticated', false), ('app_definer', true), ('auth_service', false), ('public', false)$$,
+  'app.retention_cutoff: execute only for app_definer, never PUBLIC (AC-5)'
+);
+
+-- AC-1: the CHECKs. Under FORCE RLS even the owner cannot write (only a select policy); in this rolled-back
+-- transaction we switch FORCE off, as audit/AC-10 does for the owner.
+select lives_ok($$alter table app.retention no force row level security$$, 'setup: FORCE RLS off as owner, only in this transaction');
+select results_eq(
+  $$select r.rowtype, left(pg_temp.try_as('app_migrator', r.stmt), 5)
+    from (values
+      ('keep negative', $s$insert into app.retention values ('app.retention_probe', 't', interval '-1 second', 'app', 'reason')$s$),
+      ('time_column null with keep', $s$insert into app.retention values ('app.retention_probe', null, interval '1 year', 'app', 'reason')$s$),
+      ('purger unknown', $s$insert into app.retention values ('app.retention_probe', 't', interval '1 year', 'other', 'reason')$s$),
+      ('reason empty', $s$insert into app.retention values ('app.retention_probe', 't', interval '1 year', 'app', '   ')$s$)
+    ) r (rowtype, stmt) order by r.rowtype collate "C"$$,
+  $$values ('keep negative', '23514'), ('purger unknown', '23514'), ('reason empty', '23514'), ('time_column null with keep', '23514')$$,
+  'app.retention: the CHECKs on keep, time_column, purger and reason refuse with 23514 (AC-1)'
+);
+select is(
+  pg_temp.try_as('app_migrator', $s$insert into app.retention values ('app.retention_probe', 't', interval '0', 'app', 'reason')$s$),
+  '00000',
+  'app.retention: keep of exactly 0 is allowed (bound of the CHECK, AC-1)'
+);
+
+-- Mail outbox (spec mail-outbox, deel A, outbox/AC-3 and outbox/AC-14): app.mail_outbox's row in the catalogue.
+-- The assert "exactly the rows" above stays unchanged: it compares only the ten core rows it names.
+select is(
+  pg_temp.query_as('app_definer', $q$select format('%s|%s|%s|%s|%s', r.table_name, r.time_column, r.keep, r.purger, r.reason)
+    from app.retention r where r.table_name = to_regclass('app.mail_outbox')$q$),
+  'app.mail_outbox|created_at|30 days|app|mail-outbox (ADR 0051 punt 14)',
+  'app.retention: app.mail_outbox keeps 30 days on created_at with purger app and the reason from the spec (outbox/AC-3)'
+);
+select is(
+  pg_temp.query_as('app_definer', $q$select (app.retention_cutoff('app.mail_outbox') = pg_catalog.now() - interval '30 days')::text$q$),
+  'true',
+  'app.retention_cutoff: for app.mail_outbox it is now() - 30 days (outbox/AC-3)'
+);
+
+select * from finish();
+rollback;

@@ -1,0 +1,435 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { unsafeCast } from '../../shared/unsafe-cast.ts';
+import { defineRoles, type RoleOf } from '../../shared/roles.ts';
+import type { Auth, CreateAuthConfig, Invitation } from '../auth/index.ts';
+import type { Tx, WithJob, WithUser } from '../db/types.ts';
+import type { Env } from '../env.ts';
+import { createApp, type App } from '../http/create-app.ts';
+import type { RunningServer, ServeOptions } from '../http/serve.ts';
+import { coreJobs, runJobsOnce, startJobs, type JobDefinition } from '../jobs/index.ts';
+import type { Mail, SendMail } from '../mail/smtp.ts';
+import type { FileLimits } from '../../shared/limits.ts';
+import { defineFileStorage, type FileService } from '../storage/index.ts';
+import { composeServer, type ServerConfig, type ServerFilesConfig } from './compose.ts';
+
+// Spec achtergrondtaken (namespace jobs): a fixture app registers its own job without changing src/core
+// (jobs/AC-29) and the startup check runs before startServer, with the stop order jobs first (jobs/AC-44).
+// Pattern of compose.test.ts: faked parts, no database, no port.
+
+interface Services {
+  readonly tag: 'services-of-the-test';
+}
+const roles = defineRoles({ planner: { beheer: false } });
+const ENV: Env = {
+  appEnv: 'test',
+  appOrigin: 'https://app.example.test:8443',
+  apiHost: '127.0.0.9',
+  apiPort: 18_787,
+  shutdownTimeoutMs: 4321,
+  databaseUrl: 'postgres://api@db.example.test/app',
+  authDatabaseUrl: 'postgres://auth@db.example.test/app',
+  jobsDatabaseUrl: 'postgres://jobs@db.example.test/app',
+  authBaseUrl: 'https://auth.example.test',
+  authSecret: 'auth-secret-for-the-test-0123456789',
+  smtpUrl: 'smtp://mail.example.test:2525',
+  clientIpHeader: 'x-client-ip-of-the-test',
+  webDir: undefined,
+};
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+// What a test asks of the harness in addition: files in the config, and a look at what buildApp receives (files/AC-29).
+interface HarnessExtra {
+  readonly files?: ServerFilesConfig;
+  readonly appEnv?: Env['appEnv'];
+  readonly onBuildApp?: (deps: { readonly files?: { readonly service: FileService } }) => void;
+}
+
+function harness(appJobs?: ServerConfig<Services, RoleOf<typeof roles>>['jobs'], extra: HarnessExtra = {}) {
+  const events: string[] = [];
+  const closePool = vi.fn(() => {
+    events.push('closePool');
+    return Promise.resolve();
+  });
+  const purgeExpired = vi.fn<(signal?: AbortSignal) => Promise<unknown>>(() =>
+    Promise.resolve({ session: 0, verification: 0, rateLimit: 0 }),
+  );
+  const auth = unsafeCast<Auth>(
+    { api: {}, handler: () => Promise.resolve(new Response(null, { status: 204 })), closePool, purgeExpired },
+    'test: only the parts the integration calls, no real Better Auth and no pool',
+  );
+  const fakeTx = unsafeCast<Tx>({}, 'test: the faked withUser and withJob do not use the transaction');
+  const mailer = vi.fn<SendMail>(() => Promise.resolve());
+  const parts = {
+    withUser: vi.fn<WithUser>(async (_actor, work) => work(fakeTx, { role: null })),
+    withJob: vi.fn<WithJob>(() => Promise.resolve({ ran: false })),
+    pingDatabase: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    purgeAppTables: vi.fn<(withJob: WithJob, signal?: AbortSignal) => Promise<unknown>>(() => Promise.resolve()),
+    checkJobsDatabase: vi.fn<() => Promise<void>>(() => {
+      events.push('checkJobsDatabase');
+      return Promise.resolve();
+    }),
+    closeDatabase: vi.fn<() => Promise<void>>(() => {
+      events.push('closeDatabase');
+      return Promise.resolve();
+    }),
+    createAuth: vi.fn<(config: CreateAuthConfig) => Auth>(() => auth),
+    createMailer: vi.fn<(smtpUrl: string, from: string) => SendMail>(() => mailer),
+    startServer: vi.fn<(app: unknown, options: ServeOptions) => Promise<RunningServer>>(() => {
+      events.push('startServer');
+      return Promise.resolve({ port: 0, stop: () => Promise.resolve() });
+    }),
+  };
+  const config = {
+    appName: 'Testapp',
+    devLogin: {
+      roles,
+      seedAccounts: {
+        user: { email: 'user@jobs.test', name: 'User' },
+        admin: { email: 'admin@jobs.test', name: 'Admin' },
+        planner: { email: 'planner@jobs.test', name: 'Planner' },
+      },
+    },
+    invitationMail: (invitation: Invitation): Mail => ({ to: invitation.email, subject: 's', text: invitation.url }),
+    loginRequiresMfa: () => () => Promise.resolve(false),
+    createServices: (): Services => ({ tag: 'services-of-the-test' }),
+    buildApp: (deps): App => {
+      extra.onBuildApp?.(deps);
+      return createApp<Services>({ ...deps, roles });
+    },
+    ...(appJobs === undefined ? {} : { jobs: appJobs }),
+    ...(extra.files === undefined ? {} : { files: extra.files }),
+  } satisfies ServerConfig<Services, RoleOf<typeof roles>>;
+  const server = composeServer(config, extra.appEnv === undefined ? ENV : { ...ENV, appEnv: extra.appEnv }, parts);
+  return { server, parts, auth, purgeExpired, closePool, events };
+}
+
+function appJob(run: JobDefinition['run']): JobDefinition {
+  return { name: 'app.fixture', key: 100, intervalSeconds: 30, run };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('jobs/AC-29: a fixture app registers its own job', () => {
+  test('jobs/AC-29: through startJobs the app job (number ≥ 100) runs beside the core jobs', async () => {
+    const run = vi.fn<JobDefinition['run']>(() => Promise.resolve());
+    const purgeExpired = vi.fn<(signal?: AbortSignal) => Promise<unknown>>(() => Promise.resolve());
+    const withJob: WithJob = () => Promise.resolve({ ran: false });
+
+    const jobs = startJobs({
+      core: coreJobs({ purgeExpired, purgeAppTables: () => Promise.resolve(), sendCoreMail: () => Promise.resolve() }),
+      app: [appJob(run)],
+      withJob,
+    });
+    await settle();
+
+    const deps = run.mock.calls[0]?.[0];
+    expect(deps?.withJob).toBe(withJob);
+    expect(deps?.signal).toBeInstanceOf(AbortSignal);
+    expect(purgeExpired).toHaveBeenCalledTimes(1);
+    expect(purgeExpired).toHaveBeenCalledWith(expect.any(AbortSignal));
+    await jobs.stop();
+  });
+
+  test('jobs/AC-29: through runJobsOnce the app job runs one round', async () => {
+    const run = vi.fn<JobDefinition['run']>(() => Promise.resolve());
+    const purgeExpired = vi.fn(() => Promise.resolve());
+    const withJob: WithJob = () => Promise.resolve({ ran: false });
+
+    await runJobsOnce({
+      core: coreJobs({ purgeExpired, purgeAppTables: () => Promise.resolve(), sendCoreMail: () => Promise.resolve() }),
+      app: [appJob(run)],
+      withJob,
+    });
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(purgeExpired).toHaveBeenCalledTimes(1);
+  });
+
+  // Changed by spec mail-outbox (deel B): core.mail (3) was added.
+  test('jobs/AC-29: coreJobs gives core.purge_auth (1), core.purge (2) and core.mail (3)', () => {
+    const jobs = coreJobs({
+      purgeExpired: () => Promise.resolve(),
+      purgeAppTables: () => Promise.resolve(),
+      sendCoreMail: () => Promise.resolve(),
+    });
+
+    expect(jobs.map(({ name, key }) => ({ name, key }))).toStrictEqual([
+      { name: 'core.purge_auth', key: 1 },
+      { name: 'core.purge', key: 2 },
+      { name: 'core.mail', key: 3 },
+    ]);
+  });
+
+  test('jobs/AC-29: ServerConfig.jobs: composeServer starts the app job with the withJob of parts, after startServer', async () => {
+    const seen: string[] = [];
+    const run = vi.fn<JobDefinition['run']>(async ({ withJob }) => {
+      seen.push(withApp.events.join(','));
+      await withJob({ name: 'app.fixture', key: 100 }, () => Promise.resolve(1));
+    });
+    const withApp = harness([appJob(run)]);
+
+    await withApp.server.start();
+    await settle();
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(withApp.parts.withJob).toHaveBeenCalledWith({ name: 'app.fixture', key: 100 }, expect.any(Function));
+    expect(seen[0]).toBe('checkJobsDatabase,startServer');
+    await withApp.parts.startServer.mock.calls[0]?.[1].onStopped();
+  });
+
+  test('jobs/AC-29: composeServer also starts the core job core.purge_auth with auth.purgeExpired', async () => {
+    const h = harness();
+
+    await h.server.start();
+    await settle();
+
+    expect(h.purgeExpired).toHaveBeenCalledTimes(1);
+    await h.parts.startServer.mock.calls[0]?.[1].onStopped();
+  });
+
+  test('jobs/AC-29: without ServerConfig.jobs composeServer starts only the core jobs', async () => {
+    const h = harness();
+
+    await expect(h.server.start()).resolves.toBeDefined();
+    await h.parts.startServer.mock.calls[0]?.[1].onStopped();
+  });
+});
+
+describe('jobs/AC-44: startup check and stop order', () => {
+  test('jobs/AC-44: composeServer does not call checkJobsDatabase when building, but does at start() and before startServer', async () => {
+    const h = harness();
+    expect(h.parts.checkJobsDatabase).not.toHaveBeenCalled();
+
+    await h.server.start();
+
+    expect(h.parts.checkJobsDatabase).toHaveBeenCalledTimes(1);
+    expect(h.events.slice(0, 2)).toStrictEqual(['checkJobsDatabase', 'startServer']);
+    await h.parts.startServer.mock.calls[0]?.[1].onStopped();
+  });
+
+  test('jobs/AC-44: if checkJobsDatabase fails, start() returns the error and does not start the server', async () => {
+    const run = vi.fn<JobDefinition['run']>(() => Promise.resolve());
+    const h = harness([appJob(run)]);
+    h.parts.checkJobsDatabase.mockRejectedValue(new Error('jobs connection refused'));
+
+    // The stop message names the startup check and the error class, not pg's message (which can contain host or port).
+    const failure = h.server.start();
+    await expect(failure).rejects.toThrow(/^startup check: no connection as app_jobs \(Error\)/);
+    await expect(failure).rejects.not.toThrow('jobs connection refused');
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(h.parts.startServer).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(h.purgeExpired).not.toHaveBeenCalled();
+  });
+
+  test('jobs/AC-44: readiness stays one ping as api_user: checkJobsDatabase does not belong to pingDatabase', async () => {
+    const h = harness();
+    await h.server.start();
+
+    expect(h.parts.pingDatabase).not.toHaveBeenCalled();
+    await h.parts.startServer.mock.calls[0]?.[1].onStopped();
+  });
+
+  // Changed by spec achtergrondtaken (one stop deadline, AC-48; R-TEST-02): jobs.stop() is in onStopping, onStopped
+  // only closes the pools.
+  test('jobs/AC-48: onStopping waits for the running job (jobs.stop); onStopped only closes the pools, only after jobs.stop()', async () => {
+    let finish: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const slow = harness([
+      appJob(async () => {
+        slow.events.push('job-start');
+        await running;
+        slow.events.push('job-done');
+      }),
+    ]);
+    await slow.server.start();
+    await settle();
+    const options = slow.parts.startServer.mock.calls[0]?.[1];
+    if (options === undefined) throw new Error('startServer not called');
+    const { onStopping } = options;
+    if (onStopping === undefined) throw new Error('composeServer passes no onStopping to startServer');
+
+    let stoppingDone = false;
+    const stopping = onStopping().then(() => {
+      stoppingDone = true;
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stoppingDone).toBe(false);
+    expect(slow.events).not.toContain('closeDatabase');
+    expect(slow.events).not.toContain('closePool');
+
+    finish();
+    await stopping;
+    expect(slow.events.at(-1)).toBe('job-done');
+    expect(slow.events).not.toContain('closeDatabase');
+    expect(slow.events).not.toContain('closePool');
+
+    await options.onStopped();
+    const after = slow.events.slice(slow.events.indexOf('job-done') + 1);
+    expect(after.sort()).toStrictEqual(['closeDatabase', 'closePool']);
+  });
+
+  test('jobs/AC-48: onStopped does not call jobs.stop(): the running job is not awaited and the pools close', async () => {
+    let finish: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const h = harness([
+      appJob(async () => {
+        h.events.push('job-start');
+        await running;
+        h.events.push('job-done');
+      }),
+    ]);
+    await h.server.start();
+    await settle();
+    const options = h.parts.startServer.mock.calls[0]?.[1];
+    if (options === undefined) throw new Error('startServer not called');
+
+    const closed = options.onStopped();
+    await settle();
+
+    expect(h.events).toContain('closeDatabase');
+    expect(h.events).toContain('closePool');
+    expect(h.events).not.toContain('job-done');
+    finish();
+    await closed;
+  });
+
+  test('jobs/AC-48: after onStopping and onStopped no new round starts', async () => {
+    const run = vi.fn<JobDefinition['run']>(() => Promise.resolve());
+    const h = harness([appJob(run)]);
+    await h.server.start();
+    await settle();
+    const options = h.parts.startServer.mock.calls[0]?.[1];
+    const onStopping = options?.onStopping;
+    if (options === undefined || onStopping === undefined)
+      throw new Error('composeServer passes no onStopping to startServer');
+    await onStopping();
+    await options.onStopped();
+
+    await vi.advanceTimersByTimeAsync(300_000);
+
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Spec bestandsopslag (namespace files), deel C: ServerConfig.jobs as a function gets the FileService of composeFiles
+// (owner decision 2026-11-29); a list keeps working (R-ARCH-02: core does not name the job files.delete-blobs, the app
+// does).
+const FILE_LIMITS_FIXTURE: FileLimits = {
+  maxBytes: 1024,
+  allowedTypes: ['application/pdf'],
+  uploadUrlTtlSeconds: 60,
+  downloadUrlTtlSeconds: 60,
+  pendingTtlSeconds: 3600,
+  maxPerUser: 10,
+  pageSize: 10,
+};
+
+function fixtureStorage() {
+  return defineFileStorage({
+    createUploadUrl: () => ({ url: 'https://upload.example.test/x', method: 'PUT', headers: {} }),
+    createDownloadUrl: () => ({ url: 'https://download.example.test/x' }),
+    stat: () => Promise.resolve(null),
+    delete: () => Promise.resolve(),
+    uploadOrigin: 'https://upload.example.test',
+  });
+}
+
+// What the function gets: the FileService of composeFiles, or none without files in the ServerConfig.
+type JobsDeps = { readonly files?: FileService };
+
+// Makes a composeServer that does not know the function form yet fail as an assertion (and not as an exception from the
+// harness).
+function build(...args: Parameters<typeof harness>): ReturnType<typeof harness> {
+  try {
+    return harness(...args);
+  } catch (error) {
+    return expect.fail(
+      `composeServer refuses this ServerConfig.jobs: ${error instanceof Error ? error.message : 'unknown'}`,
+    );
+  }
+}
+
+describe('files/AC-29: ServerConfig.jobs as a function', () => {
+  test('files/AC-29: with an adapter the function gets the same FileService that buildApp receives, and its jobs run', async () => {
+    const run = vi.fn<JobDefinition['run']>(() => Promise.resolve());
+    let received: FileService | undefined;
+    let inApp: FileService | undefined;
+    const h = build(
+      (deps: JobsDeps) => {
+        received = deps.files;
+        return [appJob(run)];
+      },
+      {
+        files: { limits: FILE_LIMITS_FIXTURE, storage: fixtureStorage() },
+        onBuildApp: (deps) => {
+          inApp = deps.files?.service;
+        },
+      },
+    );
+
+    await h.server.start();
+    await settle();
+
+    expect(received).toBeDefined();
+    expect(received?.available).toBe(true);
+    expect(received).toBe(inApp);
+    expect(run).toHaveBeenCalledTimes(1);
+    await h.parts.startServer.mock.calls[0]?.[1].onStopped();
+  });
+
+  test('files/AC-29: without an adapter outside local and test the function gets a service that is not available (not undefined)', () => {
+    let received: FileService | undefined;
+
+    build(
+      (deps: JobsDeps) => {
+        received = deps.files;
+        return [];
+      },
+      { files: { limits: FILE_LIMITS_FIXTURE }, appEnv: 'production' },
+    );
+
+    expect(received).toBeDefined();
+    expect(received?.available).toBe(false);
+  });
+
+  test('files/AC-29: without files in the ServerConfig the function gets no FileService', () => {
+    const seen: (FileService | undefined)[] = [];
+
+    build((deps: JobsDeps) => {
+      seen.push(deps.files);
+      return [];
+    });
+
+    expect(seen).toStrictEqual([undefined]);
+  });
+
+  test('files/AC-29: the function is called when building: a duplicate job number fails at startup, before the server', () => {
+    expect(() =>
+      harness(() => [appJob(() => Promise.resolve()), { ...appJob(() => Promise.resolve()), name: 'app.tweede' }]),
+    ).toThrow(/number 100 is already in use/);
+  });
+
+  test('files/AC-29: a list keeps working beside files in the config (as before)', async () => {
+    const run = vi.fn<JobDefinition['run']>(() => Promise.resolve());
+    const h = build([appJob(run)], { files: { limits: FILE_LIMITS_FIXTURE, storage: fixtureStorage() } });
+
+    await h.server.start();
+    await settle();
+
+    expect(run).toHaveBeenCalledTimes(1);
+    await h.parts.startServer.mock.calls[0]?.[1].onStopped();
+  });
+});

@@ -1,0 +1,30 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+.vitest/
+.eslintcache
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.DS_Store
+.claude/settings.local.json
+# Worktrees of subagents (Claude Code); each its own copy of the repo.
+.claude/worktrees/
+.claude/hooks/.cache/
+mise.local.toml
+blob-report/
+.runner-output/
+.runner-canary.*
+# Result files of nieuwe-app.mjs, doctor and bootstrap (spec nieuwe-app-script).
+.template/
+# Review packages of scripts/kit/reviewpakket.mjs (spec agents-leveren, OV-4).
+.reviewpakket/
+*.log
+# Fixture packages for dependency-cruiser (test/rails/depcruise.test.ts).
+!test/rails/fixtures/depcruise/node_modules/
+
+# Temporary output of the rails tests
+test/rails/.tmp-*

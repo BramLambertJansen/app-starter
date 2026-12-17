@@ -1,0 +1,5 @@
+/* Style variant for e2e (spec schillen/AC-8): text at 200 %; the container query of TopbarShell (threshold in rem)
+   then shows the menu button instead of the items. */
+html {
+  font-size: 200%;
+}

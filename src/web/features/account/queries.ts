@@ -1,0 +1,85 @@
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '#web/lib/api.ts';
+import { auth } from '#web/lib/auth.ts';
+import { meQuery } from '#web/lib/session.ts';
+
+// The own account (spec eigen-account). Every mutation invalidates `me` and everything under it (`me/sessions`).
+export const accountKeys = {
+  me: meQuery.queryKey,
+};
+
+export function useRename() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.call('PATCH /me', { name }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: accountKeys.me }),
+  });
+}
+
+export function useChangePassword() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ huidig, nieuw }: { readonly huidig: string; readonly nieuw: string }) =>
+      auth.changePassword(huidig, nieuw),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: accountKeys.me }),
+  });
+}
+
+// New recovery codes (ADR 0113): the codes go only to the caller (state of the component), not into the query cache.
+// The mutation keeps its result in the MutationCache; the caller resets it right away, and gcTime 0 cleans up a
+// forgotten remainder.
+export function useGenerateBackupCodes() {
+  return useMutation({ mutationFn: (wachtwoord: string) => auth.generateBackupCodes(wachtwoord), gcTime: 0 });
+}
+
+// Own sessions (spec eigen-account): the list hangs under `me`, so every mutation that invalidates `me` refreshes it
+// too.
+export const sessionsQuery = queryOptions({
+  queryKey: [...accountKeys.me, 'sessions'],
+  queryFn: () => api.call('GET /me/sessions', {}),
+});
+
+export function useSessions() {
+  return useQuery(sessionsQuery);
+}
+
+export function useRevokeSession() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.call('DELETE /me/sessions/:id', { id }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: accountKeys.me }),
+  });
+}
+
+export function useRevokeOtherSessions() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.call('POST /me/sessions/revoke-others', {}),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: accountKeys.me }),
+  });
+}
+
+// Step 1 of an email change: a mail to the old address. The address only changes after both confirmations.
+export function useChangeEmail() {
+  return useMutation({ mutationFn: (newEmail: string) => auth.changeEmail(newEmail) });
+}
+
+// Confirm step 1 or 2 with the token from the mail; after step 2 name, email and account list have changed.
+export function useConfirmEmail() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (token: string) => api.call('POST /me/email/bevestigen', { token }),
+    onSuccess: async ({ stap }) => {
+      if (stap === 'nieuw') {
+        await queryClient.invalidateQueries({ queryKey: accountKeys.me });
+        await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      }
+    },
+  });
+}
+
+// Export of one's own data (spec privacy, part B): only on a click, once and outside the query cache (the export is
+// large and should not stay in memory).
+export function loadExport() {
+  return api.call('GET /me/export', {});
+}

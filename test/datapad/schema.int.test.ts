@@ -1,0 +1,33 @@
+import { eq } from 'drizzle-orm';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { userRoles } from '../../src/api/db/schema.ts';
+import { beginTestDb, createPool, type TestDb } from '../../src/core/api/db/testing.ts';
+import { required } from '../auth/harness.ts';
+
+// The generated Drizzle schema (pnpm db:generate) fits the migrated database, with branded IDs.
+const pool = createPool(required('MIGRATOR_DATABASE_URL'));
+afterAll(async () => {
+  await pool.end();
+});
+
+let db: TestDb;
+beforeEach(async () => {
+  db = await beginTestDb(pool);
+});
+afterEach(async () => {
+  await db.rollback();
+});
+
+describe('src/api/db/schema.ts', () => {
+  test('a typed query on user_roles with the branded UserId of the actor', async () => {
+    const user = await db.asUser('user');
+
+    const rows = await db.withUser(user.actor, (tx) =>
+      tx
+        .select({ userId: userRoles.userId, role: userRoles.role })
+        .from(userRoles)
+        .where(eq(userRoles.userId, user.actor.userId)),
+    );
+    expect(rows).toStrictEqual([{ userId: user.actor.userId, role: 'user' }]);
+  });
+});

@@ -1,0 +1,5 @@
+/* Style variant for e2e (spec app-thema/AC-2): only the radius of the input fields. */
+:root,
+[data-app-theme] {
+  --control-radius: 14px;
+}

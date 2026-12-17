@@ -1,0 +1,89 @@
+import { useSearch } from '@tanstack/react-router';
+import type { z } from 'zod';
+import { format } from '#core/web/lib/format.ts';
+import { uniqueById, useListSearch } from '#core/web/lib/list-search.ts';
+import { __naamCamel__Item, __naamCamel__Search } from '#shared/contracts/__naam__.ts';
+import { copy } from '#web/copy/ui.ts';
+import {
+  AsyncView,
+  DataTable,
+  ListToolbar,
+  PageHeader,
+  Text,
+  type DataTableColumn,
+  type SelectOption,
+} from '#web/ui/index.ts';
+import { use__Naam__ } from './queries.ts';
+
+// Resource __naam__ (spec docs/specs/__naam__.md), made by pnpm new:resource.
+// The list with search and sort in the search params (spec lijstpagina), via AsyncView (loading, empty, error) and DataTable
+// with loadMore (spec resource-generator): one list pattern, shape src/web/features/files/files-page.tsx. `refresh` keeps the
+// loaded rows when "Meer laden" or a repeated fetch fails with a server error. Columns, filters and actions
+// follow from the spec.
+const sortOptions: readonly SelectOption[] = [
+  { value: 'nieuwste', label: copy.__naamCamel__.sorts.nieuwste },
+  { value: 'oudste', label: copy.__naamCamel__.sorts.oudste },
+];
+
+type __Naam__Item = z.output<typeof __naamCamel__Item>;
+
+const columns: readonly DataTableColumn<__Naam__Item>[] = [
+  { id: 'aangemaakt', header: copy.__naamCamel__.created, cell: (item) => format.dateTime(item.aangemaakt) },
+];
+
+export function __Naam__Page() {
+  const list = useListSearch();
+  // The router leaves invalid keys from the URL in place: clean again before use.
+  const route = __naamCamel__Search.web.parse(useSearch({ from: '/_app/__naam__' }));
+  const query = use__Naam__(route);
+  // When the app adds filters, extend this condition, like `filtered` in src/web/features/accounts/accounts-page.tsx.
+  const filtered = route.q !== undefined;
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title={copy.__naamCamel__.title} />
+      <ListToolbar
+        searchLabel={copy.__naamCamel__.search}
+        query={route.q ?? ''}
+        onQueryChange={list.setQuery}
+        sortLabel={copy.__naamCamel__.sort}
+        sort={route.sort ?? __naamCamel__Search.defaultSort}
+        sortOptions={sortOptions}
+        onSortChange={list.setSort}
+        onClear={list.clear}
+      />
+      <AsyncView
+        query={query}
+        isEmpty={(data) => data.pages.every((page) => page.items.length === 0)}
+        emptyText={filtered ? copy.__naamCamel__.emptyFiltered : copy.__naamCamel__.empty}
+        refresh={{ refreshingLabel: copy.__naamCamel__.refreshing, staleLabel: copy.__naamCamel__.stale }}
+      >
+        {(data) => {
+          const rows = uniqueById(data.pages.flatMap((page) => page.items));
+          return (
+            <div className="flex min-w-0 flex-col gap-4">
+              <Text size="sm" tone="muted" aria-live="polite">
+                {query.isPlaceholderData
+                  ? copy.__naamCamel__.loading
+                  : copy.__naamCamel__.shown(rows.length, query.hasNextPage)}
+              </Text>
+              <DataTable
+                label={copy.__naamCamel__.title}
+                rows={rows}
+                getRowId={(item) => item.id}
+                columns={columns}
+                busy={query.isPlaceholderData}
+                loadMore={{
+                  hasMore: query.hasNextPage,
+                  loading: query.isFetchingNextPage,
+                  onLoadMore: () => void query.fetchNextPage(),
+                  label: copy.__naamCamel__.more,
+                  loadingLabel: copy.__naamCamel__.loadingMore,
+                }}
+              />
+            </div>
+          );
+        }}
+      </AsyncView>
+    </div>
+  );
+}

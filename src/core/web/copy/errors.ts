@@ -1,0 +1,21 @@
+import type { CoreErrorCode } from '../../shared/errors.ts';
+
+// Texts for the base error codes (framework §5). An app combines them with its own codes in src/web/copy/errors.ts;
+// TypeScript demands a text per code there.
+export const coreErrorTexts = {
+  INTERNAL_ERROR: 'Er ging iets mis. Probeer het later opnieuw.',
+  NOT_FOUND: 'Deze pagina of dit item bestaat niet (meer).',
+  CSRF_REJECTED: 'Je verzoek is geweigerd. Vernieuw de pagina en probeer het opnieuw.',
+  PAYLOAD_TOO_LARGE: 'Dit is te groot om te versturen.',
+  VALIDATION: 'Controleer de ingevulde gegevens.',
+  UNAUTHENTICATED: 'Je sessie is verlopen. Log opnieuw in.',
+  FORBIDDEN: 'Je hebt geen toegang tot deze pagina.',
+  MFA_REQUIRED: 'Bevestig eerst je verificatiecode.',
+  ALREADY_EXISTS: 'Dit bestaat al.',
+  RATE_LIMITED: 'Te veel pogingen. Probeer het over een paar minuten opnieuw.',
+  NOT_IMPLEMENTED: 'Dit onderdeel is nog niet beschikbaar.',
+  UPSTREAM_INVALID: 'Een externe dienst gaf een onverwacht antwoord. Probeer het later opnieuw.',
+  UPSTREAM_UNAVAILABLE: 'Een externe dienst is nu niet bereikbaar. Probeer het later opnieuw.',
+  UPSTREAM_TIMEOUT: 'Een externe dienst reageerde niet op tijd. Probeer het later opnieuw.',
+  STORAGE_UNAVAILABLE: 'Bestanden zijn nu niet beschikbaar. Probeer het later opnieuw.',
+} as const satisfies Record<CoreErrorCode, string>;

@@ -1,0 +1,405 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, describe, expect, test, vi } from 'vitest';
+import { UserId } from '../../shared/ids.ts';
+import { defineRoles, type RoleOf } from '../../shared/roles.ts';
+import { TEMPLATE_VERSION } from '../../shared/template-version.ts';
+import { unsafeCast } from '../../shared/unsafe-cast.ts';
+import type { Auth, CreateAuthConfig, Invitation } from '../auth/index.ts';
+import type { Tx, WithJob, WithUser } from '../db/types.ts';
+import type { SeedAccounts } from '../dev/seed-accounts.ts';
+import type { Env } from '../env.ts';
+import { createApp, type App } from '../http/create-app.ts';
+import { parseErrorBody } from '../http/error-body.test-helper.ts';
+import type { RunningServer, ServeOptions } from '../http/serve.ts';
+import type { Mail, SendMail } from '../mail/smtp.ts';
+import { writeJsonLine } from '../obs/request-log.ts';
+import { outboundForbidden } from '../outbound/marker.ts';
+import { composeServer, type ServerAppDeps } from './compose.ts';
+
+// Spec create-server (docs/template/specs/create-server.md), AC-2 to AC-8: composeServer(config, env, parts) with
+// faked parts, an env object and a buildApp that uses a core createApp. No database, no open port, no import from the
+// app. AC-1 and AC-9 are in test/rails/, AC-11 in test/rails/eslint-server-db.test.ts; AC-10 (existing tests stay
+// green, e2e proves the real wiring in runServer) deliberately gets no test of its own.
+//
+// Choices where the spec fixes no name (the developer follows them):
+// - config = { appName, devLogin: { roles, seedAccounts }, invitationMail, loginRequiresMfa, createServices, buildApp };
+// - composeServer is synchronous and builds everything (buildApp too) on the call; the result is { app, start };
+// - ServerAppDeps<Services> is exported from ./compose.ts;
+// - start() calls parts.startServer(app, options) with the signature of startServer from http/serve.ts: app is an
+//   object with fetch, options = { host, port, shutdownTimeoutMs, onStopping, onStopped }; start() has no other fixed
+//   return value;
+// - parts.createMailer(smtpUrl, from) has the signature of createSmtpMailer, parts.createAuth(config) of createAuth;
+// - { app } from the result is used only without WEB_DIR; with WEB_DIR AC-7 tests the app that start() passes on.
+
+interface Services {
+  readonly tag: 'services-of-the-test';
+}
+interface Fetchable {
+  readonly fetch: (request: Request) => Response | Promise<Response>;
+}
+
+const roles = defineRoles({ planner: { beheer: false } });
+const seedAccounts = {
+  user: { email: 'user@compose.test', name: 'User' },
+  admin: { email: 'admin@compose.test', name: 'Admin' },
+  planner: { email: 'planner@compose.test', name: 'Planner' },
+} satisfies SeedAccounts<RoleOf<typeof roles>>;
+
+// Every value differs from the others (AUTH_BASE_URL from APP_ORIGIN and the two database URLs too), so that a
+// swap in the wiring stands out.
+const ENV: Env = {
+  appEnv: 'local',
+  appOrigin: 'https://app.example.test:8443',
+  apiHost: '127.0.0.9',
+  apiPort: 18_787,
+  shutdownTimeoutMs: 4321,
+  databaseUrl: 'postgres://api@db.example.test/app',
+  authDatabaseUrl: 'postgres://auth@db.example.test/app',
+  jobsDatabaseUrl: 'postgres://jobs@db.example.test/app',
+  authBaseUrl: 'https://auth.example.test',
+  authSecret: 'auth-secret-for-the-test-0123456789',
+  smtpUrl: 'smtp://mail.example.test:2525',
+  clientIpHeader: 'x-client-ip-of-the-test',
+  webDir: undefined,
+};
+const envWith = (overrides: Partial<Env>): Env => ({ ...ENV, ...overrides });
+
+const ACTOR = { userId: UserId.parse('u-compose'), sessionStrength: 'password' } as const;
+const INVITATION: Invitation = {
+  email: 'new@compose.test',
+  name: 'New',
+  url: 'https://app.example.test/uitnodiging?token=t',
+};
+const INVITATION_MAIL: Mail = { to: INVITATION.email, subject: 'Invitation of the test', text: INVITATION.url };
+const LOGIN = {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+  body: JSON.stringify({ rol: 'planner' }),
+};
+
+function only<T>(items: readonly T[]): T {
+  expect(items).toHaveLength(1);
+  const [item] = items;
+  if (item === undefined) throw new Error('only: empty list');
+  return item;
+}
+
+async function call(app: Fetchable, requestPath: string, init?: RequestInit): Promise<Response> {
+  return app.fetch(new Request(`http://localhost${requestPath}`, init));
+}
+
+// A faked Better Auth with only what the wiring calls: session (gateway), sign-in (dev login) and close.
+function fakeAuth() {
+  const signInEmail = vi.fn<(options: unknown) => Promise<{ headers: Headers }>>(() =>
+    Promise.resolve({ headers: new Headers([['set-cookie', 'session=planner; Path=/']]) }),
+  );
+  const getSession = vi.fn<(options: unknown) => Promise<{ headers: Headers; response: null }>>(() =>
+    Promise.resolve({ headers: new Headers(), response: null }),
+  );
+  const closePool = vi.fn(() => Promise.resolve());
+  const handler = vi.fn<(request: Request) => Promise<Response>>(() =>
+    Promise.resolve(new Response(null, { status: 204 })),
+  );
+  const auth = unsafeCast<Auth>(
+    { api: { signInEmail, getSession }, handler, closePool, purgeExpired: () => Promise.resolve() },
+    'test: only the parts the integration calls, no real Better Auth and no pool',
+  );
+  return { auth, signInEmail, getSession, closePool };
+}
+
+function fakeParts(fake: ReturnType<typeof fakeAuth>) {
+  const mailer = vi.fn<SendMail>(() => Promise.resolve());
+  const fakeTx = unsafeCast<Tx>({}, 'test: the faked withUser does not use the transaction');
+  const parts = {
+    withUser: vi.fn<WithUser>(async (_actor, work) => work(fakeTx, { role: null })),
+    pingDatabase: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    closeDatabase: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    // Background jobs (spec achtergrondtaken): faked, no job runs anything.
+    withJob: vi.fn<WithJob>(() => Promise.resolve({ ran: false })),
+    purgeAppTables: vi.fn<(withJob: WithJob, signal?: AbortSignal) => Promise<unknown>>(() => Promise.resolve()),
+    checkJobsDatabase: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    createAuth: vi.fn<(config: CreateAuthConfig) => Auth>(() => fake.auth),
+    createMailer: vi.fn<(smtpUrl: string, from: string) => SendMail>(() => mailer),
+    startServer: vi.fn<(app: Fetchable, options: ServeOptions) => Promise<RunningServer>>(() =>
+      Promise.resolve({ port: 0, stop: () => Promise.resolve() }),
+    ),
+  };
+  return { parts, mailer };
+}
+
+// Composes the wiring with faked parts; `received` are the deps that buildApp gets.
+function harness(env: Env = ENV) {
+  const fake = fakeAuth();
+  const { parts, mailer } = fakeParts(fake);
+  const received: ServerAppDeps<Services>[] = [];
+  const services: Services = { tag: 'services-of-the-test' };
+  const policy = vi.fn<(userId: string) => Promise<boolean>>(() => Promise.resolve(true));
+  const config = {
+    appName: 'Testapp',
+    devLogin: { roles, seedAccounts },
+    invitationMail: vi.fn<(invitation: Invitation) => Mail>(() => INVITATION_MAIL),
+    loginRequiresMfa: vi.fn<(withUser: WithUser) => typeof policy>(() => policy),
+    createServices: vi.fn<(auth: Auth) => Services>(() => services),
+    buildApp: (deps: ServerAppDeps<Services>): App => {
+      received.push(deps);
+      return createApp<Services>({ ...deps, roles });
+    },
+  };
+  const server = composeServer(config, env, parts);
+  return { server, parts, mailer, fake, config, services, policy, received };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('create-server/AC-2: the dev login exists only with APP_ENV=local', () => {
+  test('create-server/AC-2: local gives buildApp a devLogin and POST /api/dev/login-as is not 404', async () => {
+    const h = harness(envWith({ appEnv: 'local' }));
+
+    expect(Object.hasOwn(only(h.received), 'devLogin')).toBe(true);
+    const response = await call(h.server.app, '/api/dev/login-as', LOGIN);
+
+    expect(response.status).toBe(204);
+    expect(response.headers.getSetCookie()).toStrictEqual(['session=planner; Path=/']);
+  });
+
+  test.each(['test', 'staging', 'production'] as const)(
+    'create-server/AC-2: %s leaves the key devLogin out of deps and the route gives 404',
+    async (appEnv) => {
+      const h = harness(envWith({ appEnv }));
+
+      const deps = only(h.received);
+      expect(deps).not.toHaveProperty('devLogin');
+      expect(Object.keys(deps)).not.toContain('devLogin');
+      const response = await call(h.server.app, '/api/dev/login-as', LOGIN);
+
+      expect([response.status, parseErrorBody(await response.json()).code]).toStrictEqual([404, 'NOT_FOUND']);
+      expect(h.fake.signInEmail).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('create-server/AC-3: what buildApp gets', () => {
+  test('create-server/AC-3: appOrigin = APP_ORIGIN, log = writeJsonLine, services from createServices, ready is there', () => {
+    const h = harness();
+    const deps = only(h.received);
+
+    expect(deps.appOrigin).toBe(ENV.appOrigin);
+    expect(deps.log).toBe(writeJsonLine);
+    expect(deps.services).toBe(h.services);
+    expect(typeof deps.ready).toBe('function');
+  });
+
+  test('create-server/AC-3: withUser refuses an outbound call inside the transaction and passes the call on to parts.withUser', async () => {
+    const h = harness();
+    const { withUser } = only(h.received);
+    const options = { requestId: 'r-compose' };
+
+    expect(outboundForbidden()).toBe(false);
+    const insideTransaction = await withUser(ACTOR, () => Promise.resolve(outboundForbidden()), options);
+
+    expect(insideTransaction).toBe(true);
+    expect(outboundForbidden()).toBe(false);
+    expect(h.parts.withUser).toHaveBeenCalledTimes(1);
+    expect(h.parts.withUser).toHaveBeenCalledWith(ACTOR, expect.any(Function), options);
+  });
+
+  test('create-server/AC-3: GET /api/ready gives 200 when parts.pingDatabase succeeds', async () => {
+    const h = harness();
+
+    const response = await call(h.server.app, '/api/ready');
+
+    expect([response.status, await response.json()]).toStrictEqual([200, { ok: true }]);
+    expect(h.parts.pingDatabase).toHaveBeenCalledTimes(1);
+  });
+
+  test('create-server/AC-3: GET /api/ready gives 503 when parts.pingDatabase fails', async () => {
+    const h = harness();
+    h.parts.pingDatabase.mockRejectedValue(new Error('database unreachable'));
+
+    const response = await call(h.server.app, '/api/ready');
+
+    expect([response.status, await response.json()]).toStrictEqual([503, { ok: false }]);
+  });
+
+  test('create-server/AC-3: the fixed values of readiness stay: an outcome kept 1 s, a probe at most 2 s', async () => {
+    const cached = harness();
+    await call(cached.server.app, '/api/ready');
+    await call(cached.server.app, '/api/ready');
+    expect(cached.parts.pingDatabase).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers();
+    const hanging = harness();
+    hanging.parts.pingDatabase.mockImplementation(() => new Promise<void>(() => undefined));
+    let status: number | undefined;
+    void call(hanging.server.app, '/api/ready').then((response) => {
+      status = response.status;
+    });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(status).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status).toBe(503);
+  });
+});
+
+describe('create-server/AC-4: what createAuth gets', () => {
+  test('create-server/AC-4: exactly origin, secret, databaseUrl, clientIpHeader, appName, loginRequiresMfa, sendMail and sendInvitation', () => {
+    const h = harness();
+
+    const [authConfig] = only(h.parts.createAuth.mock.calls);
+    const { sendInvitation, ...rest } = authConfig;
+
+    expect(rest).toStrictEqual({
+      origin: ENV.authBaseUrl,
+      secret: ENV.authSecret,
+      databaseUrl: ENV.authDatabaseUrl,
+      clientIpHeader: ENV.clientIpHeader,
+      appName: 'Testapp',
+      loginRequiresMfa: h.policy,
+      sendMail: h.mailer,
+    });
+    expect(typeof sendInvitation).toBe('function');
+  });
+
+  test('test-password-hashing/AC-6: the config composeServer gives parts.createAuth has no passwordHashing key', () => {
+    const h = harness();
+
+    const [authConfig] = only(h.parts.createAuth.mock.calls);
+
+    expect(Object.keys(authConfig)).not.toContain('passwordHashing');
+    expect(authConfig).not.toHaveProperty('passwordHashing');
+    expect(Object.hasOwn(authConfig, 'passwordHashing')).toBe(false);
+  });
+
+  test('create-server/AC-4: loginRequiresMfa of the app gets the guarded withUser', async () => {
+    const h = harness();
+
+    const [guardedWithUser] = only(h.config.loginRequiresMfa.mock.calls);
+    const insideTransaction = await guardedWithUser(ACTOR, () => Promise.resolve(outboundForbidden()), {
+      requestId: 'r-policy',
+    });
+
+    expect(insideTransaction).toBe(true);
+    expect(h.parts.withUser).toHaveBeenCalledTimes(1);
+  });
+
+  test('create-server/AC-4: sendInvitation sends invitationMail(invitation) to the same mailer', async () => {
+    const h = harness();
+    const [{ sendInvitation }] = only(h.parts.createAuth.mock.calls);
+
+    await sendInvitation(INVITATION);
+
+    expect(h.config.invitationMail).toHaveBeenCalledExactlyOnceWith(INVITATION);
+    expect(h.mailer).toHaveBeenCalledExactlyOnceWith(INVITATION_MAIL);
+  });
+});
+
+describe('create-server/AC-5: the mailer', () => {
+  test.each([
+    ['https://app.example.test:8443', 'no-reply@app.example.test'],
+    ['http://localhost:5173', 'no-reply@localhost'],
+  ])('create-server/AC-5: createMailer gets SMTP_URL and the sender address for APP_ORIGIN %s', (appOrigin, from) => {
+    const h = harness(envWith({ appOrigin }));
+
+    expect(h.parts.createMailer).toHaveBeenCalledExactlyOnceWith(ENV.smtpUrl, from);
+  });
+});
+
+describe('create-server/AC-6: one auth instance', () => {
+  test('create-server/AC-6: createServices, the gateway, the dev login and closing use the auth that createAuth gave', async () => {
+    const h = harness();
+    const deps = only(h.received);
+    expect(h.parts.createAuth).toHaveBeenCalledTimes(1);
+
+    expect(only(h.config.createServices.mock.calls)[0]).toBe(h.fake.auth);
+
+    await expect(deps.auth.getSession(new Headers())).resolves.toStrictEqual({ session: null, setCookie: [] });
+    expect(h.fake.getSession).toHaveBeenCalledTimes(1);
+
+    await call(h.server.app, '/api/dev/login-as', LOGIN);
+    const [signIn] = only(h.fake.signInEmail.mock.calls);
+    expect(signIn).toMatchObject({ body: { email: seedAccounts.planner.email } });
+
+    await h.server.start();
+    const [, options] = only(h.parts.startServer.mock.calls);
+    await options.onStopped();
+    expect(h.fake.closePool).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('create-server/AC-7: the SPA through WEB_DIR', () => {
+  const webDir = mkdtempSync(path.join(tmpdir(), 'compose-web-'));
+  writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>compose</title>');
+  writeFileSync(path.join(webDir, 'robots.txt'), 'User-agent: compose-test');
+  afterAll(() => {
+    rmSync(webDir, { recursive: true, force: true });
+  });
+
+  async function startedApp(env: Env): Promise<Fetchable> {
+    const h = harness(env);
+    await h.server.start();
+    const [app] = only(h.parts.startServer.mock.calls);
+    return app;
+  }
+
+  test('create-server/AC-7: without WEB_DIR the app that start() passes on is the API', async () => {
+    const app = await startedApp(envWith({ webDir: undefined }));
+
+    expect([(await call(app, '/api/health')).status, await (await call(app, '/api/health')).json()]).toStrictEqual([
+      200,
+      { ok: true, version: TEMPLATE_VERSION },
+    ]);
+    expect((await call(app, '/robots.txt')).status).toBe(404);
+  });
+
+  test('create-server/AC-7: with WEB_DIR it serves a file from the directory and /api/health stays the API', async () => {
+    const app = await startedApp(envWith({ webDir }));
+
+    const file = await call(app, '/robots.txt');
+    expect([file.status, await file.text()]).toStrictEqual([200, 'User-agent: compose-test']);
+    const health = await call(app, '/api/health');
+    expect([health.status, await health.json()]).toStrictEqual([200, { ok: true, version: TEMPLATE_VERSION }]);
+    const unknown = await call(app, '/api/does-not-exist');
+    expect([unknown.status, parseErrorBody(await unknown.json()).code]).toStrictEqual([404, 'NOT_FOUND']);
+  });
+});
+
+describe('create-server/AC-8: starting and stopping', () => {
+  test('create-server/AC-8: composeServer does not listen; start() calls parts.startServer with API_HOST, API_PORT and SHUTDOWN_TIMEOUT_MS', async () => {
+    const h = harness();
+    expect(h.parts.startServer).not.toHaveBeenCalled();
+
+    await h.server.start();
+
+    const [, options] = only(h.parts.startServer.mock.calls);
+    expect(options).toMatchObject({ host: ENV.apiHost, port: ENV.apiPort, shutdownTimeoutMs: ENV.shutdownTimeoutMs });
+    expect(typeof options.onStopped).toBe('function');
+  });
+
+  test('create-server/AC-8: onStopped() closes parts.closeDatabase and auth.closePool, and nothing earlier', async () => {
+    const h = harness();
+    await h.server.start();
+    const [, options] = only(h.parts.startServer.mock.calls);
+    expect(h.parts.closeDatabase).not.toHaveBeenCalled();
+    expect(h.fake.closePool).not.toHaveBeenCalled();
+
+    await options.onStopped();
+
+    expect(h.parts.closeDatabase).toHaveBeenCalledTimes(1);
+    expect(h.fake.closePool).toHaveBeenCalledTimes(1);
+  });
+
+  test('create-server/AC-8: if closeDatabase fails, auth.closePool is still called and the error is not swallowed', async () => {
+    const h = harness();
+    h.parts.closeDatabase.mockRejectedValue(new Error('closing pool failed'));
+    await h.server.start();
+    const [, options] = only(h.parts.startServer.mock.calls);
+
+    await expect(options.onStopped()).rejects.toThrow('closing pool failed');
+
+    expect(h.fake.closePool).toHaveBeenCalledTimes(1);
+  });
+});

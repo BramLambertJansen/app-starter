@@ -1,0 +1,260 @@
+# Local stack. The app (Vite, Hono) runs natively; only services run here.
+# No fixed project name: every app gets its own volume (name of the directory).
+# Ports only on 127.0.0.1 and configurable, so that several apps run side by side.
+# Passwords are local demo values, never real.
+# Start: docker compose --env-file .env.local up -d --build --wait (without --env-file compose reads only .env).
+# Profile test: the runner of ADR 0044, only via scripts/runner.sh (pnpm test:db, pnpm ui:check).
+
+# Runner: runs tests and configs written by the agent without rights on the host (ADR 0044).
+x-runner: &runner
+  profiles: [test]
+  user: "${RUNNER_UID:-65534}:${RUNNER_GID:-65534}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  working_dir: /repo
+  networks: [test-net]
+  volumes:
+    - type: bind
+      source: ${RUNNER_INPUT_DIR:-./.runner-output/geen-invoer-start-via-runner}
+      target: /repo
+      read_only: true
+      bind: { create_host_path: false }
+    - ./node_modules:/repo/node_modules:ro
+    - ./.runner-output:/output
+  tmpfs:
+    - /tmp
+  environment:
+    HOME: /tmp
+    CI: "true"
+    RUNNER: "1"
+    RUNNER_CACHE_DIR: /tmp/cache
+    RUNNER_OUTPUT_DIR: /output
+    # Shard of the e2e suite in CI (ADR 0076 point 4); empty runs everything.
+    UI_DEEL: ${UI_DEEL:-}
+    RUNNER_PRIVATE_CANARY: /repo/${RUNNER_PRIVATE_CANARY_NAME:-missing-canary}
+    APP_ENV: ${APP_ENV}
+    APP_ORIGIN: ${APP_ORIGIN}
+    AUTH_BASE_URL: ${AUTH_BASE_URL}
+    AUTH_SECRET: ${AUTH_SECRET}
+    SMTP_URL: ${SMTP_URL}
+    DATABASE_URL: ${DATABASE_URL}
+    AUTH_DATABASE_URL: ${AUTH_DATABASE_URL}
+    JOBS_DATABASE_URL: ${JOBS_DATABASE_URL}
+    POOLER_DATABASE_URL: ${POOLER_DATABASE_URL:-}
+    MAILPIT_URL: ${MAILPIT_URL:-}
+    CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+    # Only for tests that set up roles like the seed does (never in src/, framework §6).
+    MIGRATOR_DATABASE_URL: ${MIGRATOR_DATABASE_URL}
+  depends_on:
+    test-migrate:
+      condition: service_completed_successfully
+    test-pooler:
+      condition: service_started
+    test-mailpit:
+      condition: service_started
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [test-net]
+
+services:
+  postgres:
+    build: db/docker
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    ports:
+      - "127.0.0.1:${PG_PORT:-54322}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - ./db:/db:ro
+    healthcheck:
+      # Via TCP: the temporary init server listens only on the socket, so healthy only after db/init.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
+      start_period: 30s
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Profile pooler: PgBouncer in transaction mode for api_user, as with a managed provider (ADR 0042).
+  # Start: docker compose --env-file .env.local --profile pooler up -d; connect via 127.0.0.1:${POOLER_PORT:-54323}.
+  pgbouncer:
+    profiles: [pooler]
+    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    environment:
+      DATABASE_URL: postgres://api_user:api_user@postgres:5432/app
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      LISTEN_PORT: 5432
+    ports:
+      - "127.0.0.1:${POOLER_PORT:-54323}:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports:
+      - "127.0.0.1:${MAIL_UI_PORT:-54324}:8025"
+      - "127.0.0.1:${SMTP_PORT:-54325}:1025"
+
+  # --- Profile test (ADR 0044) ---
+
+  test-db:
+    profiles: [test]
+    build: db/docker
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.test.conf"]
+    volumes:
+      - type: bind
+        source: ${RUNNER_INPUT_DIR:-./.runner-output/geen-invoer-start-via-runner}/db/init
+        target: /docker-entrypoint-initdb.d
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${RUNNER_INPUT_DIR:-./.runner-output/geen-invoer-start-via-runner}/db/docker/pg_hba.test.conf
+        target: /etc/postgresql/pg_hba.test.conf
+        read_only: true
+        bind: { create_host_path: false }
+    # Fresh database on every run: no volume, data in tmpfs; scripts/runner.sh cleans up.
+    tmpfs:
+      - /var/lib/postgresql/data
+    networks: [test-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
+      start_period: 30s
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  test-pooler:
+    profiles: [test]
+    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [test-net]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      LISTEN_PORT: 5432
+    depends_on:
+      test-db:
+        condition: service_healthy
+
+  test-mailpit:
+    profiles: [test]
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [test-net]
+
+  test-migrate:
+    <<: *hardened
+    profiles: [test]
+    image: ghcr.io/amacneil/dbmate:2.36.0@sha256:520c740c6e0ad73fde2cd1ea7e2b779aaf789d22aca8858f87a478e7094535fb
+    environment:
+      DATABASE_URL: ${MIGRATOR_DATABASE_URL}
+    command: ["--migrations-dir", "/db/migrations", "--no-dump-schema", "--wait", "up"]
+    volumes:
+      - type: bind
+        source: ${RUNNER_INPUT_DIR:-./.runner-output/geen-invoer-start-via-runner}/db/migrations
+        target: /db/migrations
+        read_only: true
+        bind: { create_host_path: false }
+    depends_on:
+      test-db:
+        condition: service_healthy
+
+  test-pgtap:
+    <<: *hardened
+    profiles: [test]
+    build: db/docker
+    user: postgres
+    environment:
+      DATABASE_URL: ${MIGRATOR_DATABASE_URL}
+      # pg_prove does not pass a URL to psql reliably; libpq variables it does (ADR 0042).
+      PGHOST: test-db
+      PGPORT: "5432"
+      PGDATABASE: app
+      PGUSER: app_migrator
+      PGSSLMODE: disable
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        set -- /db/tests/*.sql;
+        if [ ! -e "$$1" ]; then echo "no pgTAP tests in db/tests" >&2; exit 1; fi;
+        export PGPASSWORD="$$(printf '%s' "$$DATABASE_URL" | sed -E 's#^[^:]+://[^:]+:([^@]+)@.*#\1#')";
+        who=$$(psql --no-psqlrc -Atc 'select current_user') || exit 1;
+        echo "pgTAP connects as: $$who";
+        exec pg_prove --failures --ext .sql --recurse /db/tests
+    volumes:
+      - type: bind
+        source: ${RUNNER_INPUT_DIR:-./.runner-output/geen-invoer-start-via-runner}/db/tests
+        target: /db/tests
+        read_only: true
+        bind: { create_host_path: false }
+    tmpfs:
+      - /tmp
+    depends_on:
+      test-migrate:
+        condition: service_completed_successfully
+
+  runner:
+    <<: *runner
+    image: node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    command: ["node", "node_modules/vitest/vitest.mjs", "run", "--project", "int", "--configLoader", "native"]
+
+  # pnpm db:generate (scripts/db-generate.sh): snapshot with pg_dump from the pinned image, schema.ts from the catalog.
+  gen-snapshot:
+    <<: *hardened
+    profiles: [test]
+    build: db/docker
+    user: "${RUNNER_UID:-65534}:${RUNNER_GID:-65534}"
+    environment:
+      HOME: /tmp
+      DATABASE_URL: ${MIGRATOR_DATABASE_URL}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mkdir -p /output/gen &&
+        exec pg_dump --dbname "$$DATABASE_URL" --schema-only -N tap --exclude-extension=pgtap
+        --file /output/gen/schema.snapshot.sql
+    volumes:
+      - ./.runner-output:/output
+    tmpfs:
+      - /tmp
+    depends_on:
+      test-migrate:
+        condition: service_completed_successfully
+
+  gen-schema:
+    <<: *runner
+    image: node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    command: ["node", "scripts/db-introspect.mjs"]
+    depends_on:
+      test-migrate:
+        condition: service_completed_successfully
+
+  ui-runner:
+    <<: *runner
+    # Exactly the version of @playwright/test (framework §11); screenshot baselines only in this image.
+    image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+    shm_size: 1gb
+    command: ["node", "node_modules/@playwright/test/cli.js", "test"]
+
+networks:
+  # No route to the internet or the host (ADR 0044).
+  test-net:
+    internal: true
+
+volumes:
+  pgdata:

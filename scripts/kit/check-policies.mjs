@@ -1,0 +1,247 @@
+// check-policies (AGENTS.md "per policy a pgTAP test by name", framework §6): every RLS policy in the database has in
+// db/tests/*.sql an assert whose description starts with the policy name ('<naam>: …'). The list of policies comes from
+// pg_policies of the migrated test database (test/datapad/policies.int.test.ts, in pnpm test:db).
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { statements, zonderBodies } from './check-secdef.mjs';
+
+// Spec migratiepoorten, rule 10: only a string literal in a real assert counts. A statement that calls one of these
+// functions does not count (a fixed exclusion list; every other call does count).
+const GEEN_ASSERT = /\b(?:pass|skip|todo|diag)\s*\(/i;
+/**
+ * The statements of a pgTAP source that count as an assert: without comments, without bodies, and not pass/skip/todo/diag.
+ * @param {string} bron
+ * @returns {string[]}
+ */
+function assertTekst(bron) {
+  return statements(bron)
+    .map(({ tekst }) => zonderBodies(tekst))
+    .filter((tekst) => !GEEN_ASSERT.test(tekst.replace(/'(?:[^']|'')*'/g, "''")));
+}
+
+/**
+ * Policies without an assert that names them.
+ * @param {readonly string[]} policies
+ * @param {readonly string[]} testSources the text of the pgTAP files
+ * @returns {string[]}
+ */
+export function policiesZonderTest(policies, testSources) {
+  const asserts = testSources.flatMap(assertTekst);
+  return policies.filter((name) => !asserts.some((tekst) => tekst.includes(`'${name}: `)));
+}
+
+/**
+ * The pgTAP files with their name.
+ * @param {string} [root]
+ * @returns {{ naam: string, tekst: string }[]}
+ */
+function pgTapBestanden(root = '.') {
+  const dir = path.join(root, 'db/tests');
+  return readdirSync(dir)
+    .filter((file) => file.endsWith('.sql'))
+    .map((file) => ({ naam: file, tekst: readFileSync(path.join(dir, file), 'utf8') }));
+}
+
+/** @param {string} [root] */
+export function pgTapBronnen(root = '.') {
+  return pgTapBestanden(root).map(({ tekst }) => tekst);
+}
+
+// pgTAP form (R-TEST-05, spec proza-checks AC-10 to AC-12): after `begin;` and psql meta lines first the search_path, and
+// the plan before the first `set local role`. Only lines that start in code count (not in text, dollar quote or
+// comment); a `plan(` or role in the middle of a line (format, execute) does not count. Strict in `pnpm ratchet`: never
+// goes into the baseline.
+const PGTAP_MELDING =
+  'pgTAP form (R-TEST-05): after `begin;` first `set search_path = tap, public;`, and `select plan(<n>);` before the first `set local role`; no no_plan().';
+const SEARCH_PATH = /^set\s+search_path\s*=\s*tap\s*,\s*public\s*;/i;
+const PLAN = /^select\s+plan\s*\(/i;
+const NO_PLAN = /^select\s+no_plan\s*\(/i;
+const ROL = /^set\s+local\s+role\b/i;
+
+// A small SQL scanner after the tokenization of Postgres, with state that runs on across lines: `--` comment (rest of
+// the line), `/* … */` (nested), text '…' with '', E'…' with \' and \\, a name "…" with "", and dollar quotes
+// `$tag$ … $tag$` (tag empty or an identifier; closes only with the same tag). Inside text, name, dollar quote or
+// comment everything is text. A `$` or `E` directly after an identifier character belongs to that identifier (`a$$`, `somE'`).
+/** @typedef {'code' | 'tekst' | 'etekst' | 'naam' | 'dollar' | 'blok'} ScanModus */
+/** @typedef {{ modus: ScanModus, tag: string, diepte: number }} ScanStatus */
+
+const IDENT_TEKEN = /[\p{L}\p{N}_$]/u;
+const DOLLAR_TAG = /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u;
+
+/**
+ * Whether position `i` stands apart from a preceding identifier.
+ * @param {string} regel
+ * @param {number} i
+ */
+function losstaand(regel, i) {
+  return i === 0 || !IDENT_TEKEN.test(regel.charAt(i - 1));
+}
+
+/**
+ * A step in code: opens a comment, text, name or dollar quote, or moves one character on.
+ * @param {string} regel
+ * @param {number} i
+ * @param {ScanStatus} s
+ * @returns {number} the next position
+ */
+function stapCode(regel, i, s) {
+  const teken = regel.charAt(i);
+  if (regel.startsWith('--', i)) return regel.length;
+  if (regel.startsWith('/*', i)) {
+    s.modus = 'blok';
+    s.diepte = 1;
+    return i + 2;
+  }
+  if (teken === "'") s.modus = 'tekst';
+  else if (teken === '"') s.modus = 'naam';
+  else if ((teken === 'E' || teken === 'e') && regel.charAt(i + 1) === "'" && losstaand(regel, i)) {
+    s.modus = 'etekst';
+    return i + 2;
+  } else if (teken === '$' && losstaand(regel, i)) return opentDollar(regel, i, s);
+  return i + 1;
+}
+
+/**
+ * Opens a dollar quote when a `$tag$` is at `i`.
+ * @param {string} regel
+ * @param {number} i
+ * @param {ScanStatus} s
+ * @returns {number}
+ */
+function opentDollar(regel, i, s) {
+  const tag = DOLLAR_TAG.exec(regel.slice(i));
+  if (tag === null) return i + 1;
+  s.modus = 'dollar';
+  s.tag = tag[0];
+  return i + tag[0].length;
+}
+
+/**
+ * A step in text, E-text or name: a doubled closing character stays in, a single one closes; in E-text `\` skips the
+ * next character (also a line break).
+ * @param {string} regel
+ * @param {number} i
+ * @param {ScanStatus} s
+ * @returns {number}
+ */
+function stapQuote(regel, i, s) {
+  const sluit = s.modus === 'naam' ? '"' : "'";
+  const teken = regel.charAt(i);
+  if (s.modus === 'etekst' && teken === '\\') return i + 2;
+  if (teken !== sluit) return i + 1;
+  if (regel.charAt(i + 1) === sluit) return i + 2;
+  s.modus = 'code';
+  return i + 1;
+}
+
+/**
+ * A step in a dollar quote: only the same tag closes.
+ * @param {string} regel
+ * @param {number} i
+ * @param {ScanStatus} s
+ * @returns {number}
+ */
+function stapDollar(regel, i, s) {
+  const einde = regel.indexOf(s.tag, i);
+  if (einde === -1) return regel.length;
+  s.modus = 'code';
+  return einde + s.tag.length;
+}
+
+/**
+ * A step in a `/* … *\/` comment, nested as in Postgres.
+ * @param {string} regel
+ * @param {number} i
+ * @param {ScanStatus} s
+ * @returns {number}
+ */
+function stapBlok(regel, i, s) {
+  if (regel.startsWith('/*', i)) s.diepte += 1;
+  else if (regel.startsWith('*/', i)) s.diepte -= 1;
+  else return i + 1;
+  if (s.diepte === 0) s.modus = 'code';
+  return i + 2;
+}
+
+/** @type {Record<ScanModus, (regel: string, i: number, s: ScanStatus) => number>} */
+const STAPPEN = {
+  code: stapCode,
+  tekst: stapQuote,
+  etekst: stapQuote,
+  naam: stapQuote,
+  dollar: stapDollar,
+  blok: stapBlok,
+};
+
+/**
+ * Scans one line and updates the state.
+ * @param {string} regel
+ * @param {ScanStatus} s
+ */
+function scanRegel(regel, s) {
+  let i = 0;
+  while (i < regel.length) i = STAPPEN[s.modus](regel, i, s);
+}
+
+/**
+ * Whether a line that starts in code counts as a statement: not empty, no comment, no psql meta line, no `begin;`.
+ * @param {string} regel
+ */
+function isStatementRegel(regel) {
+  return (
+    regel !== '' &&
+    !regel.startsWith('--') &&
+    !regel.startsWith('/*') &&
+    !regel.startsWith('\\') &&
+    !/^begin\s*;/i.test(regel)
+  );
+}
+
+/**
+ * The lines of a pgTAP file that count as a statement: lines that start (after whitespace) in code, so not in text, a
+ * name, a dollar quote or a comment, without empty lines, comment lines, psql meta lines and `begin;`.
+ * psql itself reads a psql meta line (`\set …`) up to the line end; the scanner skips it.
+ * @param {string} tekst
+ * @returns {string[]}
+ */
+function pgTapStatements(tekst) {
+  /** @type {string[]} */
+  const regels = [];
+  /** @type {ScanStatus} */
+  const status = { modus: 'code', tag: '', diepte: 0 };
+  for (const ruw of tekst.split('\n')) {
+    const regel = ruw.trim();
+    const inCode = status.modus === 'code';
+    if (inCode && isStatementRegel(regel)) regels.push(regel);
+    if (!(inCode && regel.startsWith('\\'))) scanRegel(regel, status);
+  }
+  return regels;
+}
+
+/**
+ * The first reason why a pgTAP file does not have the form of R-TEST-05, or null.
+ * @param {string} tekst
+ * @returns {string | null}
+ */
+function pgTapVormReden(tekst) {
+  const regels = pgTapStatements(tekst);
+  if (!SEARCH_PATH.test(regels[0] ?? '')) return 'search_path';
+  if (regels.some((regel) => NO_PLAN.test(regel))) return 'no_plan';
+  const plan = regels.findIndex((regel) => PLAN.test(regel));
+  if (plan === -1) return 'plan ontbreekt';
+  const rol = regels.findIndex((regel) => ROL.test(regel));
+  return rol !== -1 && rol < plan ? 'plan na set local role' : null;
+}
+
+/**
+ * Violations of the pgTAP form in `<root>/db/tests/*.sql`; none without that directory.
+ * @param {string} root
+ * @returns {{ key: string, message: string }[]}
+ */
+export function pgTapVormViolations(root) {
+  if (!existsSync(path.join(root, 'db/tests'))) return [];
+  return pgTapBestanden(root).flatMap(({ naam, tekst }) => {
+    const reden = pgTapVormReden(tekst);
+    return reden === null ? [] : [{ key: `db/tests/${naam}: ${reden}`, message: PGTAP_MELDING }];
+  });
+}

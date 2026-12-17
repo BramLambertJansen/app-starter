@@ -1,0 +1,286 @@
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import * as prettier from 'prettier';
+import ts from 'typescript';
+import { afterAll, describe, expect, test } from 'vitest';
+import { pasToe, plan } from '../../scripts/kit/new-resource.mjs';
+
+// suitecontract/AC-4 (docs/template/specs/suite-volgt-contract.md, Ontwerp 2): next to the declaration for
+// test/security/resources.ts, pnpm new:resource also prints the lines that add <naam>:read and <naam>:write with the
+// roles from --rollen to PERMISSIE_ORACLE (test/security/fixtures.ts). Without those lines security/AC-4 ("the oracle
+// has exactly the keys of permissions.names") is red. The script does not write fixtures.ts; without fixtures.ts in the
+// copy it prints nothing for it.
+
+const FIXTURES = 'test/security/fixtures.ts';
+const RESOURCES = 'test/security/resources.ts';
+const PERMISSIES = 'src/shared/permissions.ts';
+
+const NODIG = [
+  '.prettierrc.json',
+  'db/ids.json',
+  'db/migrations',
+  PERMISSIES,
+  'src/shared/permissions.test.ts',
+  'src/shared/contracts/index.ts',
+  'src/shared/limits.ts',
+  'src/api/app.ts',
+  'src/web/copy/ui.ts',
+  'src/web/lib/nav.ts',
+  'src/web/routes.test.tsx',
+];
+
+const tijdelijkeMappen: string[] = [];
+
+afterAll(() => {
+  for (const map of tijdelijkeMappen) rmSync(map, { recursive: true, force: true });
+});
+
+// A copy with the ordinary files, plus the files of the security suite that the test asks for.
+function kopie(naam: string, extra: readonly string[]): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'new-resource-oracle-'));
+  tijdelijkeMappen.push(root);
+  for (const pad of [...NODIG, ...extra]) cpSync(pad, path.join(root, pad), { recursive: true });
+  mkdirSync(path.join(root, 'docs/specs'), { recursive: true });
+  writeFileSync(
+    path.join(root, `docs/specs/${naam}.md`),
+    `---\nstatus: goedgekeurd\nnamespace: ${naam}\n---\n\n# ${naam}\n`,
+  );
+  return root;
+}
+
+function bron(pad: string, tekst: string): ts.SourceFile {
+  return ts.createSourceFile(pad, tekst, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+}
+
+function bezoek(wortel: ts.Node, doe: (node: ts.Node) => void): void {
+  doe(wortel);
+  ts.forEachChild(wortel, (kind) => {
+    bezoek(kind, doe);
+  });
+}
+
+// `{ … } as const satisfies Record<…>` and similar wrappers removed: the literal object value underneath.
+function uitgepakt(uitdrukking: ts.Expression): ts.Expression {
+  let huidig = uitdrukking;
+  while (ts.isSatisfiesExpression(huidig) || ts.isAsExpression(huidig) || ts.isParenthesizedExpression(huidig)) {
+    huidig = huidig.expression;
+  }
+  return huidig;
+}
+
+function sleutelVan(eigenschap: ts.ObjectLiteralElementLike): string {
+  const naam = eigenschap.name;
+  if (naam === undefined) return '';
+  return ts.isStringLiteralLike(naam) || ts.isIdentifier(naam) ? naam.text : naam.getText();
+}
+
+function teksten(uitdrukking: ts.Expression): string[] {
+  const array = uitgepakt(uitdrukking);
+  if (!ts.isArrayLiteralExpression(array)) return [];
+  return array.elements.filter(ts.isStringLiteralLike).map((element) => element.text);
+}
+
+// PERMISSIE_ORACLE as key → roles.
+function oracleVan(tekst: string): Map<string, string[]> {
+  const uit = new Map<string, string[]>();
+  bezoek(bron(FIXTURES, tekst), (node) => {
+    if (!ts.isVariableDeclaration(node) || node.name.getText() !== 'PERMISSIE_ORACLE') return;
+    if (node.initializer === undefined) return;
+    const letterlijk = uitgepakt(node.initializer);
+    if (!ts.isObjectLiteralExpression(letterlijk)) return;
+    for (const eigenschap of letterlijk.properties) {
+      if (ts.isPropertyAssignment(eigenschap)) uit.set(sleutelVan(eigenschap), teksten(eigenschap.initializer));
+    }
+  });
+  return uit;
+}
+
+// permissions.names: 'app.use' from core plus the keys of the table in definePermissions(roles, { … }).
+function permissieNamen(tekst: string): string[] {
+  const namen = ['app.use'];
+  bezoek(bron(PERMISSIES, tekst), (node) => {
+    if (!ts.isCallExpression(node) || node.expression.getText() !== 'definePermissions') return;
+    const tabel = node.arguments[1];
+    if (tabel === undefined || !ts.isObjectLiteralExpression(tabel)) return;
+    namen.push(...tabel.properties.map(sleutelVan));
+  });
+  return namen;
+}
+
+const sorteer = (lijst: Iterable<string>): string[] => [...lijst].sort();
+
+// The keys that are on only one side. In the repo itself that is empty (security/AC-4 guards that in test:db); in the
+// copy of check:new-resource a generated resource is already in permissions.ts whose printed oracle line was not
+// applied.
+// So the tests below compare the difference before and after the generator, not the full lists.
+function verschil(oracle: Iterable<string>, tabel: readonly string[]): string[] {
+  const links = new Set(oracle);
+  const rechts = new Set(tabel);
+  return sorteer([...[...links].filter((s) => !rechts.has(s)), ...[...rechts].filter((s) => !links.has(s))]);
+}
+const basisVerschil = (uit: Uitkomst): string[] =>
+  verschil(oracleVan(uit.origineel).keys(), permissieNamen(readFileSync(PERMISSIES, 'utf8')));
+
+interface Uitkomst {
+  readonly root: string;
+  readonly origineel: string;
+  readonly hunks: { readonly pad: string; readonly zoek: string; readonly vervang: string }[];
+  readonly bestanden: string[];
+  readonly gates: string[];
+  readonly permissies: string;
+  readonly na: string;
+}
+
+async function bereken(naam: string, rollen: string[], extra: readonly string[] = [FIXTURES]): Promise<Uitkomst> {
+  const root = kopie(naam, extra);
+  const p = await plan(root, naam, { rollen, nu: new Date('2000-01-01T00:00:00Z') });
+  const hunks = p.declaratie.filter(({ pad }) => pad === FIXTURES);
+  const origineel = extra.includes(FIXTURES) ? readFileSync(path.join(root, FIXTURES), 'utf8') : '';
+  let na = origineel;
+  for (const hunk of hunks) na = pasToe(na, hunk);
+  return {
+    root,
+    origineel,
+    hunks,
+    bestanden: p.bestanden.map(({ pad }) => pad),
+    gates: p.gates.map(({ pad }) => pad),
+    permissies: p.bestanden.find(({ pad }) => pad === PERMISSIES)?.inhoud ?? '',
+    na,
+  };
+}
+
+describe('suitecontract/AC-4: the oracle line in the plan', () => {
+  test('suitecontract/AC-4: the plan holds exactly one change for test/security/fixtures.ts', async () => {
+    const uit = await bereken('invoices', ['user']);
+
+    expect(uit.hunks.map(({ pad }) => pad)).toStrictEqual([FIXTURES]);
+  });
+
+  test('suitecontract/AC-4: the search text is exactly once in the current fixtures.ts (uniquely applicable Edit)', async () => {
+    const uit = await bereken('invoices', ['user']);
+
+    expect(uit.hunks).toHaveLength(1);
+    for (const { zoek } of uit.hunks) {
+      expect(zoek.trim()).not.toBe('');
+      expect(uit.origineel.split(zoek)).toHaveLength(2);
+    }
+    expect(uit.na).not.toBe(uit.origineel);
+  });
+
+  test('suitecontract/AC-4: after applying, <naam>:read and <naam>:write with the roles from --rollen are in PERMISSIE_ORACLE', async () => {
+    const uit = await bereken('invoices', ['user']);
+    const oracle = oracleVan(uit.na);
+
+    expect(oracle.get('invoices:read')).toStrictEqual(['user']);
+    expect(oracle.get('invoices:write')).toStrictEqual(['user']);
+  });
+
+  test.each([
+    { rollen: ['admin'], verwacht: ['admin'] },
+    { rollen: ['user', 'admin'], verwacht: ['admin', 'user'] },
+    { rollen: ['admin', 'user'], verwacht: ['admin', 'user'] },
+  ])(
+    'suitecontract/AC-4: --rollen $rollen gives the roles $verwacht in the oracle (order unimportant)',
+    async ({ rollen, verwacht }) => {
+      const uit = await bereken('mixed-notes', rollen);
+      const oracle = oracleVan(uit.na);
+
+      expect(sorteer(oracle.get('mixed-notes:read') ?? [])).toStrictEqual(sorteer(verwacht));
+      expect(sorteer(oracle.get('mixed-notes:write') ?? [])).toStrictEqual(sorteer(verwacht));
+    },
+  );
+
+  test('suitecontract/AC-4: the existing oracle lines stay', async () => {
+    const uit = await bereken('invoices', ['user']);
+    const voor = oracleVan(uit.origineel);
+    const na = oracleVan(uit.na);
+
+    expect(voor.size).toBeGreaterThan(0);
+    for (const [sleutel, rollen] of voor) expect(na.get(sleutel)).toStrictEqual(rollen);
+  });
+
+  test('suitecontract/AC-4: the result is formatted according to Prettier (pnpm format:check stays green)', async () => {
+    const uit = await bereken('invoices', ['user']);
+    const filepath = path.join(uit.root, FIXTURES);
+    const config = await prettier.resolveConfig(filepath);
+
+    expect(uit.na).not.toBe(uit.origineel);
+    expect(await prettier.check(uit.na, { ...config, filepath })).toBe(true);
+  });
+});
+
+describe('suitecontract/AC-4: the keys of the oracle equal those of the permission table', () => {
+  test('suitecontract/AC-4: after the oracle line and writing permissions.ts the keys are equal', async () => {
+    const uit = await bereken('invoices', ['user']);
+
+    expect(permissieNamen(uit.permissies)).toContain('invoices:read');
+    expect(permissieNamen(uit.permissies)).toContain('invoices:write');
+    expect(verschil(oracleVan(uit.na).keys(), permissieNamen(uit.permissies))).toStrictEqual(basisVerschil(uit));
+  });
+
+  test('suitecontract/AC-4: the comparison proves something: without the oracle line the keys differ (red in security/AC-4)', async () => {
+    const uit = await bereken('invoices', ['user']);
+
+    expect(verschil(oracleVan(uit.origineel).keys(), permissieNamen(uit.permissies))).toStrictEqual(
+      sorteer([...basisVerschil(uit), 'invoices:read', 'invoices:write']),
+    );
+  });
+
+  test('suitecontract/AC-4: also for a name with a hyphen (work-items) the keys are equal', async () => {
+    const uit = await bereken('work-items', ['user', 'admin']);
+
+    expect(oracleVan(uit.na).has('work-items:read')).toBe(true);
+    expect(oracleVan(uit.na).has('work-items:write')).toBe(true);
+    expect(verschil(oracleVan(uit.na).keys(), permissieNamen(uit.permissies))).toStrictEqual(basisVerschil(uit));
+  });
+});
+
+describe('suitecontract/AC-4: the script does not write fixtures.ts', () => {
+  test('suitecontract/AC-4: fixtures.ts is not a written file or a gate change; the copy is unchanged', async () => {
+    const uit = await bereken('invoices', ['user']);
+
+    expect(uit.bestanden).not.toContain(FIXTURES);
+    expect(uit.gates).not.toContain(FIXTURES);
+    expect(readFileSync(path.join(uit.root, FIXTURES), 'utf8')).toBe(uit.origineel);
+  });
+
+  test('suitecontract/AC-4: without fixtures.ts in the copy the plan holds no change for it', async () => {
+    const uit = await bereken('invoices', ['user'], []);
+
+    expect(uit.hunks).toStrictEqual([]);
+  });
+
+  test('suitecontract/AC-4: with fixtures.ts but without resources.ts only fixtures.ts gets a change', async () => {
+    const root = kopie('invoices', [FIXTURES]);
+    const p = await plan(root, 'invoices', { rollen: ['user'], nu: new Date('2000-01-01T00:00:00Z') });
+
+    expect(p.declaratie.map(({ pad }) => pad)).toStrictEqual([FIXTURES]);
+  });
+
+  test('suitecontract/AC-4: with both files the two changes for resources.ts stay and one for fixtures.ts is added', async () => {
+    const root = kopie('invoices', [FIXTURES, RESOURCES]);
+    const p = await plan(root, 'invoices', { rollen: ['user'], nu: new Date('2000-01-01T00:00:00Z') });
+
+    expect(sorteer(p.declaratie.map(({ pad }) => pad))).toStrictEqual([FIXTURES, RESOURCES, RESOURCES]);
+  });
+});
+
+describe('suitecontract/AC-4: the output of pnpm new:resource --dry-run', () => {
+  const script = path.resolve('scripts/kit/new-resource.mjs');
+
+  test('suitecontract/AC-4: prints the change for test/security/fixtures.ts with both permissions and the roles', () => {
+    const root = kopie('invoices', [FIXTURES, RESOURCES]);
+
+    const uitvoer = execFileSync(process.execPath, [script, 'invoices', '--rollen', 'user,admin', '--dry-run'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+
+    expect(uitvoer).toContain(`--- ${FIXTURES}`);
+    expect(uitvoer).toContain("'invoices:read'");
+    expect(uitvoer).toContain("'invoices:write'");
+    expect(readFileSync(path.join(root, FIXTURES), 'utf8')).toBe(readFileSync(FIXTURES, 'utf8'));
+  });
+});

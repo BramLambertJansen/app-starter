@@ -1,0 +1,15 @@
+# Betterleaks (framework §6): default rules plus an allowlist for exactly the local demo values.
+# Always with `-c scripts/kit/betterleaks.toml` (lefthook, CI): that flag wins over a .betterleaks.toml elsewhere.
+# Exceptions only with a reason; inline `betterleaks:allow` does not count (--ignore-gitleaks-allow).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = """Local demo passwords (equal to the role name) from db/init/01-roles.sql, .env.example, compose.yaml
+and db/test.env. They work only against the local or test database; outside APP_ENV=local/test the env schema refuses
+them (framework §6, Secrets)."""
+regexTarget = "match"
+regexes = [
+  '''^postgres://(app_migrator:app_migrator|api_user:api_user|auth_service:auth_service|app_jobs:app_jobs|postgres:postgres)@''',
+  '''^(POSTGRES_)?PASSWORD(: |=)postgres$''',
+]
