@@ -99,7 +99,7 @@ export const MAIL_LEASE_SECONDS = 300;
 export const MAIL_CLAIM_BATCH = 10;
 // Interval of the core.mail job (OV-10): an invitation goes out within a few seconds.
 export const MAIL_JOBS_INTERVAL_SECONDS = 5;
-// Better Auth 1.7.27 (spec achtergrondtaken, OV-A4): the default rate limit window, set explicitly in
+// Better Auth 1.7.30 (spec achtergrondtaken, OV-A4): the default rate limit window, set explicitly in
 // src/core/api/auth/options.ts, and the purge period of better_auth."rateLimit" = the longest fixed window of Better Auth
 // (60 s for /forget-password* and /email-otp/*). Equal to the row in app.retention (test/datapad/retention-limits.int.test.ts).
 export const AUTH_RATE_LIMIT_WINDOW_SECONDS = 10;
@@ -109,7 +109,7 @@ export const AUTH_RATE_LIMIT_KEEP_SECONDS = 60;
 export const MAX_FILE_BYTES = 26_214_400;
 export const MAX_FILE_URL_TTL_SECONDS = 900;
 export const MAX_FILENAME_LENGTH = 255;
-// Timeout on stat in createFileService (OV-22): after that STORAGE_UNAVAILABLE.
+// Timeout on stat and delete in createFileService (OV-22): after that STORAGE_UNAVAILABLE.
 export const STORAGE_CALL_TIMEOUT_MS = 5000;
 
 export interface FileLimits {

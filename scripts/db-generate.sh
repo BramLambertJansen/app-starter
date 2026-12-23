@@ -1,23 +1,14 @@
 #!/usr/bin/env bash
+# Starter overlay of scripts/db-generate.sh (scripts/kit/starter-assemble.mjs): the template script without the kit-only
+# snapshot-from-CI route. Derived by scripts/kit/starter-overlays.mjs.
 # pnpm db:generate: fresh test database with all migrations, then in the runner the schema snapshot (pg_dump from the pinned
-# image, ADR 0042) and the Drizzle schema (scripts/db-introspect.mjs). Then this script puts them in place.
-# Both files are generated: never edit them by hand (framework §6).
+# image) and the Drizzle schema (scripts/db-introspect.mjs). Then this script puts them in place.
+# Both files are generated: never edit them by hand.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Cloud route without docker (lessons #1079 and #1047): the files from the job log of the red check:snapshot of the PR.
-# --from-pr is the English synonym (spec english-conversion-expand, D22; test/scripts/expand-cli.test.ts keeps the pair
-# equal to bilingual.mjs).
-case "${1:-}" in
-  --van-pr|--from-pr)
-    shift
-    exec node scripts/kit/snapshot-van-ci.mjs "$@"
-    ;;
-esac
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
-  echo "✗ db:generate: docker is not reachable here (the runner needs it). In a cloud session: commit and push the" \
-    "migration, wait for the red gate:slow (check:snapshot) and then run pnpm db:generate --van-pr <nr>" \
-    "(docs/operations/agent-doorloop.md, \"Migratie in de cloud\")." >&2
+  echo "✗ db:generate: docker is not reachable here (the runner needs it). Start docker and run pnpm db:generate again." >&2
   exit 1
 fi
 
