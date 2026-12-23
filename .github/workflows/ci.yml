@@ -1,6 +1,6 @@
 # The app's CI: the required checks of .github/ruleset.json, one job per check; the job name is the check name. Derived from the
-# template's ci.yml, keeping only what ships in the starter. check:house, check:migrations, check:snapshot and test:security
-# join here (and in ruleset.json) when their scripts ship. Actions on full SHA; Renovate updates them.
+# template's ci.yml, keeping only what ships in the starter. check:house and test:security
+# join here (and in ruleset.json) when their scripts ship. osv-scanner, also required, is in osv.yml. Actions on full SHA; Renovate updates them.
 name: ci
 
 on:
@@ -23,15 +23,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [lint, typecheck, test:unit, check:secdef, check:catalogus]
+        check: [lint, typecheck, test:unit, check:secdef, check:catalogus, check:migrations, check:layers]
     steps:
+      # Full history (0) only for check:migrations, which compares with origin/main which migrations were added; a
+      # shallow checkout has no base and it fails closed. The text '0' is true in an expression, the number 0 is not.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ matrix.check == 'check:migrations' && '0' || '1' }}
           persist-credentials: false
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: 2026.12.6
+          version: 2026.12.9
           install_args: node pnpm
+      # The cage for destructive commands (scripts/kit/kooi.mjs): bubblewrap, and only /usr/bin/bwrap gets a user namespace
+      # (Ubuntu restricts it via AppArmor); the trial turns this job red when the cage does not shield.
+      - if: matrix.check == 'test:unit'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/bwrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          node scripts/kit/kooi.mjs --proef
       # Only the pnpm store (downloaded packages) comes from the GitHub cache; pnpm checks every package against the
       # integrity hash in pnpm-lock.yaml. node_modules, build output and results never go into a cache.
       - id: pnpm-store
@@ -45,6 +57,9 @@ jobs:
       - run: pnpm "$SCRIPT"
         env:
           SCRIPT: ${{ matrix.check }}
+      # The production bundle; `pnpm build` also runs the type check, so it belongs to this job.
+      - if: matrix.check == 'typecheck'
+        run: pnpm build
 
   # pgTAP and integration tests (test:db) and e2e with axe (ui:check) against a fresh compose stack in the runner
   # (scripts/runner.sh), so the RLS invariants are a hard boundary in CI, not only locally. Each has its own stack.
@@ -55,14 +70,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [test:db, ui:check]
+        check: [test:db, ui:check, check:snapshot]
     steps:
+      # Full history (0) only for check:snapshot, which compares with origin/main which migrations were added
+      # (scripts/kit/basis.mjs); a shallow checkout has no base and it fails closed. The text '0' is true in an
+      # expression, the number 0 is not.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ matrix.check == 'check:snapshot' && '0' || '1' }}
           persist-credentials: false
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: 2026.12.6
+          version: 2026.12.9
           install_args: node pnpm
       - id: pnpm-store
         run: echo "pad=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
@@ -85,6 +104,37 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The production image builds and starts (scripts/check-image.sh): not as root, liveness, readiness, SPA with CSP and a clean
+  # stop; then the browser smoke of the built SPA from the image. node_modules only for @playwright/test.
+  image:
+    name: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.9
+          install_args: node pnpm
+      - id: pnpm-store
+        run: echo "pad=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.pad }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      # GET /api/health must show exactly this commit; on a PR the head of the PR, not the temporary merge commit.
+      - run: docker build --build-arg "BUILD_SHA=$BUILD_SHA" -t app:ci .
+        env:
+          BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: scripts/check-image.sh app:ci
+        env:
+          SMOKE_BROWSER: "1"
+          EXPECT_BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
   # Betterleaks: what lefthook blocks locally can still come in via --no-verify or another machine.
   # On a PR the commits of that PR, otherwise the history of HEAD. Always with scripts/kit/betterleaks.toml; inline allows do not count.
   secrets:
@@ -96,9 +146,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: 2026.12.6
+          version: 2026.12.9
           install_args: betterleaks
       - run: |
           if [ "$EVENT" = "pull_request" ]; then

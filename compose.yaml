@@ -24,7 +24,7 @@ x-runner: &runner
     - ./.runner-output:/output
   tmpfs:
     - /tmp
-  environment:
+  environment: &runner-env
     HOME: /tmp
     CI: "true"
     RUNNER: "1"
@@ -98,7 +98,7 @@ services:
         condition: service_healthy
 
   mailpit:
-    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     ports:
       - "127.0.0.1:${MAIL_UI_PORT:-54324}:8025"
       - "127.0.0.1:${SMTP_PORT:-54325}:1025"
@@ -152,7 +152,7 @@ services:
 
   test-mailpit:
     profiles: [test]
-    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks: [test-net]
@@ -213,6 +213,15 @@ services:
     image: node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
     command: ["node", "node_modules/vitest/vitest.mjs", "run", "--project", "int", "--configLoader", "native"]
 
+  # The early CI job (spec early-tests): only the new and changed integration tests, named in EARLY_TESTS.
+  early-runner:
+    <<: *runner
+    image: node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    environment:
+      <<: *runner-env
+      EARLY_TESTS: ${EARLY_TESTS:-}
+    command: ["node", "scripts/kit/early-tests.mjs", "int"]
+
   # pnpm db:generate (scripts/db-generate.sh): snapshot with pg_dump from the pinned image, schema.ts from the catalog.
   gen-snapshot:
     <<: *hardened
@@ -247,7 +256,7 @@ services:
   ui-runner:
     <<: *runner
     # Exactly the version of @playwright/test (framework §11); screenshot baselines only in this image.
-    image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+    image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
     shm_size: 1gb
     command: ["node", "node_modules/@playwright/test/cli.js", "test"]
 

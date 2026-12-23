@@ -1,17 +1,29 @@
-// Local development environment (framework §11): Docker check, port check (API_PORT and WEB_PORT free), .env.local
-// from .env.example when it is missing, the stack (Postgres + Mailpit) via compose, migrations, then Hono (API) and
-// Vite (web) side by side; stops both when one stops. The port check comes before the copy: if .env.local is missing,
-// all five default ports must be free (also Postgres and Mailpit: the stack of another app keeps running after its
-// pnpm dev). If one is taken, .env.local stays absent, so that `node scripts/kit/nieuwe-app.mjs poorten --env` can
-// choose another set instead of taking over the occupied ports (spec nieuwe-app-script).
+// Local development environment (`pnpm dev`): local database URLs only, Docker and free ports checked, .env.local from
+// .env.example when it is missing, the stack (Postgres + Mailpit) via compose, migrations, seed, then Hono and Vite.
+// Starter overlay of scripts/dev.mjs, derived by scripts/kit/starter-overlays.mjs.
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { guardDatabase } from './db/database-guard.mjs';
 import { STANDAARD_POORTEN, isVrij, testBind } from './poorten.mjs';
 
 const ENV_FILE = '.env.local';
 
 /**
- * A port key from the env file (only a line with digits counts, like `port()` in scripts/doctor.sh).
+ * The database URLs that migrations, seed and API will get: exported, else from .env.local, else (no such file yet)
+ * from .env.example. A variable found nowhere is left to its user.
+ */
+function databaseUrls() {
+  const source = existsSync(ENV_FILE) ? ENV_FILE : '.env.example';
+  const file = existsSync(source) ? parseEnv(readFileSync(source, 'utf8')) : {};
+  const names = ['DATABASE_URL', 'AUTH_DATABASE_URL', 'JOBS_DATABASE_URL', 'MIGRATOR_DATABASE_URL'];
+  return Object.fromEntries(
+    names.map((name) => [name, process.env[name] ?? file[name]]).filter(([, value]) => value !== undefined),
+  );
+}
+
+/**
+ * A port key from the env file (only a line with digits counts).
  * @param {string} tekst
  * @param {string} sleutel
  * @param {number} terugval
@@ -36,7 +48,7 @@ async function eisVrijePoorten() {
     const nummer = poort(tekst, sleutel, terugval);
     if (await isVrij(nummer, testBind())) continue;
     console.error(
-      `✗ port ${String(nummer)} (${sleutel}) is in use\n  → stop the other pnpm dev, or choose ports with node scripts/kit/nieuwe-app.mjs poorten`,
+      `✗ port ${String(nummer)} (${sleutel}) is in use\n  → stop the other pnpm dev, or give this app its own ports: copy .env.example to .env.local if that is missing and change the port everywhere it occurs`,
     );
     process.exit(1);
   }
@@ -44,8 +56,7 @@ async function eisVrijePoorten() {
 
 /**
  * Without .env.local the copy of .env.example would fix the default ports of Postgres and Mailpit. If one is taken
- * (the stack of another app), stop before the copy: `poorten --env` takes over an existing .env.local and then
- * shifts nothing any more.
+ * (the stack of another app), stop before the copy, so that nothing connects to that stack.
  */
 async function eisVrijeStackPoorten() {
   for (const [sleutel, nummer] of /** @type {const} */ ([
@@ -55,7 +66,7 @@ async function eisVrijeStackPoorten() {
   ])) {
     if (await isVrij(nummer, testBind())) continue;
     console.error(
-      `✗ port ${String(nummer)} (${sleutel}) is in use and .env.local is missing\n  → choose a free set with node scripts/kit/nieuwe-app.mjs poorten --env`,
+      `✗ port ${String(nummer)} (${sleutel}) is in use and .env.local is missing\n  → copy .env.example to .env.local and change the port everywhere it occurs`,
     );
     process.exit(1);
   }
@@ -74,9 +85,11 @@ function step(command, args, hint) {
   }
 }
 
+await guardDatabase({ script: 'dev', urls: databaseUrls(), allow: 'local', person: false });
+
 if (spawnSync('docker', ['info'], { stdio: 'ignore' }).status !== 0) {
   console.error(
-    '✗ Docker is not running (or you are not in the docker group).\n  → sudo systemctl start docker; then scripts/doctor.sh',
+    '✗ Docker is not running (or you are not in the docker group).\n  → sudo systemctl start docker; then run pnpm dev again',
   );
   process.exit(1);
 }
@@ -92,7 +105,7 @@ if (!existsSync(ENV_FILE)) {
 step(
   'docker',
   ['compose', '--env-file', ENV_FILE, 'up', '-d', '--build', '--wait'],
-  'docker compose --env-file .env.local logs postgres; see docs/nieuwe-app.md, problem table',
+  'docker compose --env-file .env.local logs postgres shows why the stack did not start',
 );
 step('scripts/db-migrate.sh', [ENV_FILE, 'up'], 'read the dbmate error above; never change a committed migration');
 step(process.execPath, [`--env-file=${ENV_FILE}`, 'scripts/seed.mjs'], 'read the seed error above (scripts/seed.mjs)');

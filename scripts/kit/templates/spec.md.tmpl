@@ -1,25 +1,25 @@
 ---
-status: proposed # proposed | approved | withdrawn — only the owner sets approved; built follows from the AC coverage (ADR 0104)
+status: proposed # proposed | approved | withdrawn — only the owner sets approved
 namespace: __naam__
 ---
 
 # __naam__
 
-Skeleton of `pnpm new:resource __naam__` (phase 1, ADR 0047). Routes, permissions and the table are derived from the
+Skeleton of `pnpm new:resource __naam__` (phase 1). Routes, permissions and the table are derived from the
 name; the owner answers the questions under "Open questions" (first on purpose, unlike in `_template.md`). Every heading
-stays and has content; if a heading does not apply, write "n/a — reason" (spec spec-koppen). If an answer is missing,
+stays and has content; if a heading does not apply, write "n/a — reason". If an answer is missing,
 the agent asks for it. After `approved`, `pnpm new:resource __naam__ --rollen <rollen>` makes the contract, the 501
 handlers, the migration, the queries, the screen, the route and the menu item; the tester writes the tests.
 
 ## Open questions
 
-- **OV-1 ⚠ open** — the owner answers the questions below; then OV-1 goes to `✅ decided` (only then does `check-docs` allow `approved`); options: see the questions (no recommendation: the owner chooses)
+- **OV-1 ⚠ open** — the owner answers the questions below; then OV-1 goes to `✅ decided` (only then may the spec go to `approved`); options: see the questions (no recommendation: the owner chooses)
 - **Roles:** which roles may `__naam__:read` and `__naam__:write`? (becomes `--rollen`; the generator does not choose by itself)
 - **Fields:** which columns, with type, limit (`src/shared/limits.ts`) and whether the user sets them on create and update?
 - **Admin:** does an admin see rows of others? If so: a separate policy `__tabel___select_admin` with
-  `(select app.is_mfa_admin())`, never `using (true)` (table-pattern review, B2).
+  `(select app.is_mfa_admin())`, never `using (true)`.
 - **Deleted account:** what happens to the rows when the account is gone? By default they go with it (`on delete cascade`);
-  if a retention duty applies, something else (table-pattern review, B3).
+  if a retention duty applies, something else.
 - **Search and filters:** which fields does `q` search, and which filters (an enum from the contract) does the list get? The
   default is search only and the sorts `nieuwste` and `oudste`.
 - **Texts:** page title, menu item, empty list, columns, buttons and messages, verbatim.
@@ -39,7 +39,7 @@ Table `public.__tabel__`: `id uuid` (`gen_random_uuid()`, brand `__Naam__Id` in 
 fields from "Open questions". Index on `owner_id`. RLS enabled and forced.
 
 - Grants to `app_authenticated`: `select` and `delete` on the table; `insert` and `update` only on the fields, never on
-  `id`, `owner_id` or `created_at` (table-pattern review, A1/A2).
+  `id`, `owner_id` or `created_at`.
 - Policies: `__tabel___select_own`, `__tabel___insert_own`, `__tabel___update_own`, `__tabel___delete_own`, each with
   `owner_id = (select app.current_user_id())`.
 
@@ -55,14 +55,14 @@ fields from "Open questions". Index on `owner_id`. RLS enabled and forced.
 Path parameter `:id`: the table uses a UUID. The generated contract checks the UUID shape with
 `__naamCamel__IdParam` (`z.uuid().pipe(__Naam__Id)`): an invalid id, also `..%2F..%2Fx`, gives `VALIDATION` before the
 handler. For external calls also describe the validation before that call and the error order of any preceding steps.
-Include combined error cases as acceptance criteria following "Padparameters en foutvolgorde" in `docs/gouden-pad.md`.
+Include combined error cases as acceptance criteria following "Path parameters and error order" in `docs/gouden-pad.md`.
 
 A row of someone else does not exist for the user: `NOT_FOUND`, not `FORBIDDEN`. The list has a fixed page size
 (`__NAAM___PAGE_SIZE`, at most `MAX_PAGE_SIZE`), accepts `limit` up to that limit and has a cursor.
 
-Search and sort (spec lijstpagina): `GET` takes `/api/__naam__?q=&sort=&cursor=` (`q` searches, `sort` is `nieuwste` or `oudste`).
+Search and sort: `GET` takes `/api/__naam__?q=&sort=&cursor=` (`q` searches, `sort` is `nieuwste` or `oudste`).
 The cursor is bound to the sort: a cursor of another sort, a foreign cursor or an invalid `sort` gives `VALIDATION`; the route decodes it with `decodeListCursor`.
-A new sort gets in `cursorKeys` the maximum length of each key part; `defineListSearch` refuses at load time a key that does not fit in `MAX_CURSOR_LENGTH` (spec lijstpagina, key budget).
+A new sort gets in `cursorKeys` the maximum length of each key part; `defineListSearch` refuses at load time a key that does not fit in `MAX_CURSOR_LENGTH`.
 In `q`, `%`, `_` and `\` are escaped (`containsPattern`), so that they are searched literally. Fields and filters: see "Open questions", question "Search and filters".
 
 ## Integration
@@ -71,8 +71,7 @@ n/a — no external service.
 
 ## Copy the shape of
 
-Per line an existing path from `docs/gouden-pad.md` (account management) and what you take over; `check-docs` checks the
-path.
+Per line an existing path from `docs/gouden-pad.md` (account management) and what you take over.
 
 - `src/api/routes/accounts.ts` — the shape of a route with `defineRoute`, permission and error codes
 - `src/api/routes/files.ts` — deleting an own row under RLS, and updating by analogy: `.returning()`, 0 rows is `NOT_FOUND`
@@ -81,8 +80,7 @@ path.
 ## Reuse and UX
 
 - Existing components: `PageHeader`, `AsyncView` (with `refresh`, so that a failed load of more rows keeps the list),
-  `DataTable` with `loadMore`, `ListToolbar` and `useListSearch` for search and sort in the search params
-  (`node scripts/kit/feiten.mjs componenten`).
+  `DataTable` with `loadMore`, `ListToolbar` and `useListSearch` for search and sort in the search params.
 - States per screen: loading, empty, error, busy, success, stale
 - All visible text verbatim: see "Open questions".
 - Focus order and keyboard:
@@ -90,9 +88,7 @@ path.
 ## Acceptance criteria
 
 Every criterion ends with `Test:` and the test file that names `__naam__/AC-n`, with `(new)` after it as long as it does
-not exist. A new or changed AC without a valid `Test:` turns `pnpm ratchet` red at once. When a test names the id, the AC
-is built; in the PR that builds or changes it, the `Test:` path must then exist, without `(new)`, and name the id,
-otherwise `pnpm ratchet` is red (spec ac-toets, AC-7). If the proof is only a CI result or a step in the PR, it is no
+not exist. Remove `(new)` in the PR that builds the criterion. If the proof is only a CI result or a step in the PR, it is no
 criterion but a line in the Test plan.
 
 - **__naam__/AC-1** — Given … when … then … Test: `test/api/__naam__.int.test.ts` (new)
@@ -114,7 +110,7 @@ criterion but a line in the Test plan.
 
 ## Test plan
 
-- pgTAP per policy (`db/tests/__tabel__.sql`), with the rows under `Wat standhoudt` and A1/A2 from the table-pattern review.
+- pgTAP per policy (`db/tests/__tabel__.sql`).
 - Integration tests (`test/api/__naam__.int.test.ts`): per forbidden role `FORBIDDEN`, an admin without MFA
   `MFA_REQUIRED`, invalid input `VALIDATION`, every acceptance criterion.
 - E2E per acceptance criterion with axe at 375 and 1280 px (`e2e/__naam__.spec.ts`).
