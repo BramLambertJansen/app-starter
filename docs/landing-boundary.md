@@ -90,7 +90,11 @@ Compared:
 - the scripts that a required check, a git hook or the landing runs, and that nothing runs by itself around them;
 - own configs that hide one of the kit, such as an `eslint.config.js` or a `package.json` in a folder, or `lefthook-local.yml`.
 
+`check:migrations` takes a migration of the kit that is older than yours because the birth card has it. That counts only together with a green `check:kit`, which proves the card.
+
 Not compared: the generated files except `src/core/api/db/schema.ts`. Their own commands make them.
+
+In the starter repository itself the check builds that release from the kit and compares every file: nothing there is the app's own.
 
 When it is red, the log names each file. Put a kit file back as the release has it, or the key, line or entry of the kit in a shared file, and put your own change beside it, in a file of the app, under a name of its own, or in an extension (`docs/app-skills/`). When the kit lacks something, report it as a kit lesson; do not patch it here.
 A red one that says it could not fetch or could not finish proves nothing: run it again.
@@ -102,6 +106,8 @@ The check runs from `main`. With a broken `.kit/owned.json`, `scripts/kit/check-
 1. GitHub, Settings, Rules, Rulesets, `main`: take `check:kit` out of the required checks.
 2. Land the PR that puts the file back as the kit release has it.
 3. In a checkout of that `main`: `node scripts/github-ruleset.mjs <owner>/<repo>`. It writes the whole `.github/ruleset.json` to GitHub, so `check:kit` is required again.
+
+In the starter repository itself step 2 is the next release PR, because a repair is made in the kit; only an edited birth card is put back with a PR of its own.
 
 ## The merge script
 

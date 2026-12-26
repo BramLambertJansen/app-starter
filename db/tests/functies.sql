@@ -21,6 +21,7 @@ insert into catalogus values
   ('app.user_roles_keep_one_admin()', 'intern', 'trigger function of public.user_roles'),
   -- Audit log (spec audit-log, audit/AC-19).
   ('app.request_id()', 'intern', 'read only by security definer functions of the audit log'),
+  ('app.kit_trial()', 'intern', 'trial of a late migration of the kit'),
   ('app.audit_log_guard()', 'intern', 'trigger function of app.audit_log'),
   ('app.audit(text, text, text, jsonb)', 'client', null),
   ('app.audit_account_action(text, text)', 'client', null),
