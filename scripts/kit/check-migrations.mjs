@@ -1,4 +1,4 @@
-// check:migrations (AGENTS.md "Never change a committed migration", framework §10, spec template-update): against the
+// check:migrations (R-DB-07 "Never change a committed migration", framework §10, spec template-update): against the
 // point where the branch forked from origin/main a migration may only be added; changing, deleting or renaming fails.
 // Every name is `<14 cijfers>_<naam>.sql` and every version number occurs once (dbmate timestamps).
 // Order: an added migration is strictly later than the newest version at the fork point, otherwise it runs in production
@@ -19,7 +19,7 @@
 //   it and add a card of its own. A file beside a card in "bestaand" is one that an app from the starter added itself,
 //   and it would name a template of its own choice.
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { vergelijkingsbasis } from './basis.mjs';
 import { downDeel, statements, upDeel } from './check-secdef.mjs';
@@ -468,9 +468,20 @@ function cardKitFiles(root) {
  * @param {string} pad
  */
 function asOnCard(root, kitFiles, pad) {
-  const file = path.join(root, pad);
-  const stat = lstatSync(file);
-  return stat.isFile() && kitFiles.get(pad) === fileValue(readFileSync(file), (stat.mode & 0o100) !== 0);
+  // One open file for the check and the read, so both are about the same file.
+  let fd;
+  try {
+    fd = openSync(path.join(root, pad), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ELOOP') return false; // a symlink
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd);
+    return stat.isFile() && kitFiles.get(pad) === fileValue(readFileSync(fd), (stat.mode & 0o100) !== 0);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**

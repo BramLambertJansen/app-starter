@@ -645,18 +645,6 @@ CREATE FUNCTION app.is_mfa_admin() RETURNS boolean
 ALTER FUNCTION app.is_mfa_admin() OWNER TO app_definer;
 
 --
--- Name: kit_trial(); Type: FUNCTION; Schema: app; Owner: app_migrator
---
-
-CREATE FUNCTION app.kit_trial() RETURNS integer
-    LANGUAGE sql IMMUTABLE
-    SET search_path TO ''
-    AS $$ select 1 $$;
-
-
-ALTER FUNCTION app.kit_trial() OWNER TO app_migrator;
-
---
 -- Name: mark_mail_failed(bigint, integer, text, integer, integer); Type: FUNCTION; Schema: app; Owner: app_definer
 --
 
@@ -2252,13 +2240,6 @@ GRANT ALL ON FUNCTION app.integration_enabled(p_name text) TO app_authenticated;
 
 REVOKE ALL ON FUNCTION app.is_mfa_admin() FROM PUBLIC;
 GRANT ALL ON FUNCTION app.is_mfa_admin() TO app_authenticated;
-
-
---
--- Name: FUNCTION kit_trial(); Type: ACL; Schema: app; Owner: app_migrator
---
-
-REVOKE ALL ON FUNCTION app.kit_trial() FROM PUBLIC;
 
 
 --
