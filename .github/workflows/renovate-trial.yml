@@ -1,0 +1,44 @@
+# Trial, never landed: what Renovate would do in an app with a card on an older kit release. A dry run: it writes nothing.
+name: renovate-trial
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.11
+          install_args: node
+      - name: Install without install scripts, outside the checkout
+        run: |
+          mkdir "$RUNNER_TEMP/renovate"
+          node_bin="$(mise which node)"
+          echo "NODE_BIN=$node_bin" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP/renovate"
+          "$(dirname "$node_bin")/npm" install --ignore-scripts --no-audit --no-fund renovate@45.43.9
+      - name: Validate the config
+        run: '"$NODE_BIN" "$RUNNER_TEMP/renovate/node_modules/renovate/dist/config-validator.js" --no-global renovate.json'
+      - name: Dry run
+        env:
+          RENOVATE_TOKEN: ${{ github.token }}
+          RENOVATE_PLATFORM: github
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_USERNAME: github-actions[bot]
+          RENOVATE_GIT_AUTHOR: trial <trial@example.invalid>
+          RENOVATE_DRY_RUN: full
+          RENOVATE_ONBOARDING: 'false'
+          RENOVATE_BASE_BRANCH_PATTERNS: '["${{ github.head_ref }}"]'
+          RENOVATE_USE_BASE_BRANCH_CONFIG: merge
+          LOG_LEVEL: debug
+        run: cd "$RUNNER_TEMP" && "$NODE_BIN" "$RUNNER_TEMP/renovate/node_modules/renovate/dist/renovate.js"
