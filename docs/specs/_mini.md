@@ -6,7 +6,7 @@ template: mini
 
 # <Feature>
 
-A short spec for limited app work. Limited fixes within existing behaviour need no spec. A migration on existing rows,
+A short spec for limited ultra work. Full work starts from a brief (skill `spec`); limited fixes within existing behaviour need neither. A migration on existing rows,
 the roles/RLS model or `security definer` needs the full template (`_template.md`). Every heading below stays and has
 content; if a heading does not apply, write "n/a — reason". If an answer is missing, ask for it.
 
@@ -27,9 +27,9 @@ and error order" in `docs/gouden-pad.md`. Without routes: "n/a — reason".
 
 ## Copy the shape of
 
-Per line an existing path from `docs/gouden-pad.md` (account management) and what you take over.
+Per line an existing path from `docs/gouden-pad.md` (the files feature) and what you take over.
 
-- `src/api/routes/accounts.ts` — <what you take over>
+- `src/api/routes/files.ts` — <what you take over>
 
 ## Acceptance criteria
 

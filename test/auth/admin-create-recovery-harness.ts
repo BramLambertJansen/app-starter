@@ -2,8 +2,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import pg from 'pg';
 import { expect } from 'vitest';
 import { z } from 'zod';
-import { invitationMail } from '../../src/api/mail/invitation.ts';
+import { createInvitationMail } from '../../src/core/api/account/invitation-mail.ts';
 import { passwordResetMail } from '../../src/core/api/mail/password-reset.ts';
+import { accountMailTexts } from '../../src/shared/account.ts';
 import { APP_NAME } from '../../src/shared/app.ts';
 import { createAccountTestApp, json, mailsTo, PASSWORD } from '../api/account-harness.ts';
 import { openAccessSteps, outcome, SESSION_COOKIE } from '../api/end-open-access-harness.ts';
@@ -15,6 +16,7 @@ import { Browser, freshTotp, required } from './harness.ts';
 // The subjects as the script writes them.
 const ANYONE = { name: 'x', url: 'http://localhost/x' };
 export const RESET_SUBJECT = passwordResetMail({ ...ANYONE, appName: APP_NAME, to: 'x@template.test' }).subject;
+const invitationMail = createInvitationMail({ appName: APP_NAME, texts: accountMailTexts });
 const INVITATION_SUBJECT = invitationMail({ ...ANYONE, email: 'x@template.test' }).subject;
 export const BOTH_FLAGS = ['--reset-mfa', '--reset-password'];
 export const DEAD_SMTP = 'smtp://127.0.0.1:1';
@@ -36,19 +38,28 @@ export interface Run {
   readonly stderr: string;
 }
 
-const scriptArgs = (email: string, flags: readonly string[]) => [
-  'scripts/admin-create.mjs',
+const scriptArgs = (email: string, flags: readonly string[], script = 'scripts/admin-create.mjs') => [
+  script,
   '--email',
   email,
   ...flags,
 ];
 
-export function adminCreate(email: string, flags: readonly string[], env: Record<string, string> = {}): Run {
-  return spawnSync(process.execPath, scriptArgs(email, flags), {
+function runScript(args: readonly string[], env: Record<string, string>): Run {
+  return spawnSync(process.execPath, args, {
     env: { ...process.env, ...env },
     encoding: 'utf8',
     timeout: RUN_TIMEOUT,
   });
+}
+
+export function adminCreate(email: string, flags: readonly string[], env: Record<string, string> = {}): Run {
+  return runScript(scriptArgs(email, flags), env);
+}
+
+// `account:recover` (accounts/AC-47 to AC-60) takes the address only.
+export function accountRecover(email: string, env: Record<string, string> = {}): Run {
+  return runScript(scriptArgs(email, [], 'scripts/account-recover.mjs'), env);
 }
 
 // The same without blocking the test, for a test that acts while the script waits.
@@ -75,8 +86,9 @@ export function recoverySetup() {
   const authHolders = new pg.Pool({ connectionString: required('AUTH_DATABASE_URL'), max: 1 });
 
   // The account of AC-29: an admin with a password and TOTP, a session, a waiting login and an open reset link.
-  async function openAccount() {
-    const account = await t.account('admin');
+  // AC-47 takes the same for a `user`.
+  async function openAccount(role: 'admin' | 'user' = 'admin') {
+    const account = await t.account(role);
     const { uri } = await s.enrol(account.browser);
     const waiting = await s.waitingLogin(account.email);
     const link = await s.openLink(account.userId);

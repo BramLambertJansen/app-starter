@@ -1,5 +1,0 @@
-/* Style variant for e2e (spec app-thema/AC-2): only the radius of Button. */
-:root,
-[data-app-theme] {
-  --button-radius: 20px;
-}

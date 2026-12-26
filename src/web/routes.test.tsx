@@ -7,6 +7,7 @@ import { ErrorTextsProvider } from '#core/web/ui/error-texts.tsx';
 import { ToastProvider } from '#core/web/ui/toast.tsx';
 import { errorTexts } from '#web/copy/errors.ts';
 import { createAppRouter } from '#web/lib/router.ts';
+import { accountPaths } from '#shared/account.ts';
 
 // The app's file routes (routeTree.gen.ts) with the same router as main.tsx; the API is mocked here (the real flows are
 // in e2e/accounts.spec.ts). Spec accountbeheer: AC-1, AC-2, AC-3 (partly), AC-7; spec design-system: AC-1, AC-2, AC-4,
@@ -62,6 +63,13 @@ describe('routes van de app', () => {
     expect(screen.queryByRole('button', { name: /^Profielmenu/ })).toBeNull();
   });
 
+  // The kit e2e spec expects the text in force (copy); the literal of this app is pinned here.
+  test('the sign-in page after an expired session says so in the text of this app', async () => {
+    show('/login?sessie=verlopen', null);
+
+    expect(await screen.findByText('Je sessie is verlopen. Log opnieuw in.')).toBeDefined();
+  });
+
   test('user op /: Home, sidebar met alleen Home, profielmenu rechts (AC-2)', async () => {
     show('/', user);
 
@@ -87,7 +95,7 @@ describe('routes van de app', () => {
     show('/admin', admin);
 
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Dashboard');
-    expect(screen.getByRole('link', { name: 'Accounts' }).getAttribute('href')).toBe('/admin/accounts');
+    expect(screen.getByRole('link', { name: 'Accounts' }).getAttribute('href')).toBe(accountPaths.accounts);
     const nav = screen.getAllByRole('navigation', { name: 'Hoofdmenu' })[0];
     expect(
       within(nav ?? document.body)
@@ -141,7 +149,7 @@ describe('routes van de app', () => {
   });
 
   test('/uitnodiging zonder token: één melding, geen formulier', async () => {
-    show('/uitnodiging', null);
+    show(accountPaths.invitation, null);
 
     expect((await screen.findByRole('alert')).textContent).toBe(errorTexts.INVITATION_INVALID);
     expect(screen.queryByLabelText('Wachtwoord')).toBeNull();

@@ -10,6 +10,7 @@ import { createResetOwner, createSendResetPassword } from './reset-password.ts';
 import { createEndOpenAccess } from './end-open-access.ts';
 import type { TestPasswordHashing } from './password-hashing.ts';
 import { createInviteeGuard } from './revoke-invitation.ts';
+import type { AccountPaths } from '../../shared/account/paths.ts';
 import {
   AUTH_RATE_LIMIT_WINDOW_SECONDS,
   EMAIL_CHANGE_TTL_SECONDS,
@@ -18,7 +19,7 @@ import {
   MIN_PASSWORD_LENGTH,
   SESSION_FRESH_SECONDS,
   SESSION_IDLE_SECONDS,
-  SESSION_REFRESH_SECONDS,
+  sessionRefreshSeconds,
 } from '../../shared/limits.ts';
 
 export interface Invitation {
@@ -32,6 +33,8 @@ export interface AuthConfig {
   // Exactly APP_ORIGIN (framework §6: AUTH_BASE_URL = APP_ORIGIN); Better Auth sits under /api/auth.
   readonly origin: string;
   readonly secret: string;
+  // The screen paths of the account module, for the links in the mails.
+  readonly paths: AccountPaths;
   readonly sendInvitation: (invitation: Invitation) => Promise<void>;
   // Without it: no header at all is trusted (no spoofable x-forwarded-for); locally Better Auth falls back to
   // 127.0.0.1.
@@ -41,6 +44,9 @@ export interface AuthConfig {
   // Name in those mails; without it the host name of the origin (core does not know the name of the app).
   readonly appName?: string | undefined;
   readonly loginRequiresMfa?: ((userId: string) => Promise<boolean>) | undefined;
+  // Idle time of a session in seconds (spec idle-sign-out); without it SESSION_IDLE_SECONDS. The cookie follows:
+  // Better Auth sets its Max-Age to the same value.
+  readonly sessionIdleSeconds?: number;
   // Spec test-password-hashing: only tests pass this (the test module of this folder); without it Better Auth's default
   // scrypt applies.
   readonly passwordHashing?: TestPasswordHashing | undefined;
@@ -49,24 +55,25 @@ export interface AuthConfig {
 const NO_TRUSTED_IP_HEADER = 'x-template-no-ip-header';
 
 export const AUTH_BASE_PATH = '/api/auth';
-export const INVITATION_PATH = '/uitnodiging';
 
-// Link to /uitnodiging; a reset link gets `&soort=reset` (spec accountbeheer-uitbreiding: title and error code follow
-// soort).
-function invitationLink(origin: string, token: string, soort: 'uitnodiging' | 'reset'): string {
-  const base = `${origin}${INVITATION_PATH}?token=${encodeURIComponent(token)}`;
+// Link to the invitation screen; a reset link gets `&soort=reset` (spec accountbeheer-uitbreiding: title and error code
+// follow soort).
+function invitationLink({ origin, paths }: AuthConfig, token: string, soort: 'uitnodiging' | 'reset'): string {
+  const base = `${origin}${paths.invitation}?token=${encodeURIComponent(token)}`;
   return soort === 'reset' ? `${base}&soort=reset` : base;
 }
 
 // Publicly closed (ADR 0043): 404 in the router; internal calls via auth.api.* keep working. disabledPaths compares
 // literally, so a path with a parameter is listed separately in DISABLED_PREFIXES (caught in authHandler).
-export const DISABLED_PREFIXES: readonly string[] = ['/reset-password/'];
+// '/callback/' is the return of OAuth: no social login (R-AUTH-01).
+export const DISABLED_PREFIXES: readonly string[] = ['/reset-password/', '/callback/'];
 export const DISABLED_PATHS: readonly string[] = [
   '/sign-up/email',
   '/request-password-reset',
   '/two-factor/send-otp',
   '/two-factor/verify-otp',
-  // ADR 0113: verify-backup-code and generate-backup-codes are open; reading the codes stays closed.
+  // ADR 0113: verify-backup-code and generate-backup-codes are open; reading the codes stays closed. better-auth 1.7.30
+  // registers it without a path (server-only); listed so that a path in an update is closed at once.
   '/two-factor/view-backup-codes',
   // Spec eigen-account: name, sessions and email confirmation via own routes (zod, limits.ts, no tokens to the
   // browser).
@@ -83,6 +90,43 @@ export const DISABLED_PATHS: readonly string[] = [
   '/send-verification-email',
   // GET; confirming goes via the own POST route (framework §6: a GET link confirms with a POST).
   '/verify-email',
+  // Social login and OAuth accounts: not a login method of the template (R-AUTH-01).
+  '/sign-in/social',
+  '/link-social',
+  '/unlink-account',
+  '/list-accounts',
+  '/account-info',
+  '/refresh-token',
+  '/get-access-token',
+  // Would let a session guess its own password without the rules of /change-password.
+  '/verify-password',
+  // Belongs to delete-user, closed above.
+  '/delete-user/callback',
+  // Unused: the health check is GET /api/health, and only closed endpoints redirect to /error.
+  '/ok',
+  '/error',
+];
+
+// Every registered endpoint is here or closed above (spec eigen-account, AC-31): an update of Better Auth that adds one
+// makes endpoints.test.ts red.
+export interface AuthEndpoint {
+  readonly method: 'GET' | 'POST';
+  readonly path: string;
+}
+export const OPEN_ENDPOINTS: readonly AuthEndpoint[] = [
+  { method: 'GET', path: '/get-session' },
+  { method: 'POST', path: '/get-session' },
+  { method: 'POST', path: '/sign-out' },
+  { method: 'POST', path: '/sign-in/email' },
+  { method: 'POST', path: '/reset-password' },
+  { method: 'POST', path: '/change-email' },
+  { method: 'POST', path: '/change-password' },
+  { method: 'POST', path: '/two-factor/enable' },
+  { method: 'POST', path: '/two-factor/disable' },
+  { method: 'POST', path: '/two-factor/get-totp-uri' },
+  { method: 'POST', path: '/two-factor/verify-totp' },
+  { method: 'POST', path: '/two-factor/verify-backup-code' },
+  { method: 'POST', path: '/two-factor/generate-backup-codes' },
 ];
 
 // __Host-: only Secure, Path=/ and without Domain (ADR 0041). Better Auth would itself put __Secure- in front; so
@@ -152,7 +196,7 @@ function emailAndPasswordOptions(config: AuthConfig, database: Pool, mailing: Ma
     sendResetPassword: createSendResetPassword({
       database,
       mailing,
-      linkFor: (token, soort) => invitationLink(config.origin, token, soort),
+      linkFor: (token, soort) => invitationLink(config, token, soort),
       sendInvitation: config.sendInvitation,
     }),
   } satisfies BetterAuthOptions['emailAndPassword'];
@@ -162,6 +206,7 @@ function emailAndPasswordOptions(config: AuthConfig, database: Pool, mailing: Ma
 export function createAuthOptions(config: AuthConfig, database: Pool, guardPool: Pool) {
   const mailing = createMailing(config);
   const lifecycle = createAccountLifecycle(database, config.loginRequiresMfa);
+  const idleSeconds = config.sessionIdleSeconds ?? SESSION_IDLE_SECONDS;
   return {
     ...emailChangeOptions(mailing),
     baseURL: config.origin,
@@ -172,8 +217,8 @@ export function createAuthOptions(config: AuthConfig, database: Pool, guardPool:
     disabledPaths: [...DISABLED_PATHS],
     emailAndPassword: emailAndPasswordOptions(config, database, mailing),
     session: {
-      expiresIn: SESSION_IDLE_SECONDS,
-      updateAge: SESSION_REFRESH_SECONDS,
+      expiresIn: idleSeconds,
+      updateAge: sessionRefreshSeconds(idleSeconds),
       freshAge: SESSION_FRESH_SECONDS,
       cookieCache: { enabled: false },
       additionalFields: {

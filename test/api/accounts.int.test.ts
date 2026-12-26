@@ -4,7 +4,7 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { buildApp } from '../../src/api/app.ts';
 import { createServices } from '../../src/api/services.ts';
-import { accountsListContract, inviteContract } from '../../src/shared/contracts/accounts.ts';
+import { accountContracts } from '../../src/shared/account.ts';
 import { beginTestDb, createPool, type TestDb, type TestUser } from '../../src/core/api/db/testing.ts';
 import {
   APP_ORIGIN,
@@ -16,9 +16,12 @@ import {
   required,
   tokenFrom,
   uniqueEmail,
+  invitationGreeting,
 } from '../auth/harness.ts';
 import { actorOf } from '../jobs/mail-harness.ts';
 import { createAccountTestApp } from './account-harness.ts';
+
+const { accountsListContract, inviteContract } = accountContracts;
 
 // Account management (spec accountbeheer, AC-5/6/7): list, invite and reinvite against the real database and
 // Better Auth. The admin exists only in the test transaction (test kit), so other tests see no extra admin.
@@ -136,7 +139,7 @@ describe('POST /api/accounts/invite (spec accounts/AC-5)', () => {
     // The row is in the test transaction (not committed): the mail the worker would send goes via sendCoreMail.
     await deliverInvitation(auth, id);
     const mail = await latestMailTo(email);
-    expect(mail.text).toContain('Hallo Nieuwe Collega,');
+    expect(mail.text).toContain(invitationGreeting('Nieuwe Collega'));
     expect(tokenFrom(mail.text)).not.toBe('');
   });
 

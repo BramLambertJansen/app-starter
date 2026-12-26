@@ -1,14 +1,11 @@
 import { getMigrations } from 'better-auth/db/migration';
 import pg from 'pg';
-import { afterAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { z } from 'zod';
+import { accountMailTexts, accountPaths } from '../../src/shared/account.ts';
 import { APP_NAME } from '../../src/shared/app.ts';
-import { createAuthOptions, DISABLED_PATHS } from '../../src/core/api/auth/options.ts';
-
-const CLOSED = [
-  ...DISABLED_PATHS.map((path) => ({ method: 'POST', path })),
-  { method: 'GET', path: '/reset-password/abc?callbackURL=/' },
-];
+import { createInvitationMail } from '../../src/core/api/account/invitation-mail.ts';
+import { createAuthOptions, DISABLED_PATHS, DISABLED_PREFIXES } from '../../src/core/api/auth/options.ts';
 import { AccountAlreadyActiveError, inviteUser, reinviteUser } from '../../src/core/api/auth/index.ts';
 import {
   APP_ORIGIN,
@@ -22,6 +19,7 @@ import {
   freshTotp,
   totp,
   uniqueEmail,
+  invitationGreeting,
 } from './harness.ts';
 
 // Better Auth in the API (ADR 0041, 0043; spec accountbeheer). Runs via `pnpm test:db` against the real database
@@ -57,7 +55,7 @@ async function sessionStrength(browser: Browser): Promise<string | undefined> {
 describe('schema', () => {
   test('after the migrations Better Auth has nothing left to migrate', async () => {
     const options = createAuthOptions(
-      { origin: APP_ORIGIN, secret: required('AUTH_SECRET'), sendInvitation: async () => {} },
+      { origin: APP_ORIGIN, secret: required('AUTH_SECRET'), sendInvitation: async () => {}, paths: accountPaths },
       db,
       db,
     );
@@ -76,13 +74,68 @@ describe('schema', () => {
   });
 });
 
-describe('closed to the public (ADR 0043)', () => {
-  test.each(CLOSED)('$method $path returns 404', async ({ method, path }) => {
-    const browser = new Browser(app);
-    const response =
-      method === 'GET' ? await browser.get(`/api/auth${path}`) : await browser.post(`/api/auth${path}`, {});
+// Spec eigen-account: the newly closed paths, literal, so that a path missing from DISABLED_PATHS is still requested.
+const NEWLY_CLOSED = [
+  '/sign-in/social',
+  '/link-social',
+  '/unlink-account',
+  '/list-accounts',
+  '/account-info',
+  '/refresh-token',
+  '/get-access-token',
+  '/verify-password',
+  '/delete-user/callback',
+  '/ok',
+  '/error',
+];
+const CLOSED_PREFIXES = [...new Set([...DISABLED_PREFIXES, '/reset-password/', '/callback/'])];
 
-    expect(response.status).toBe(404);
+// Every closed endpoint with its own registered method, parameters filled in. A closed path that is registered without a
+// path (/two-factor/view-backup-codes) is requested with POST.
+function closedEndpoints(): { method: string; path: string }[] {
+  const registered = Object.values(auth.api).flatMap((endpoint) => {
+    const path: unknown = Reflect.get(endpoint, 'path');
+    if (typeof path !== 'string') return [];
+    const options = z.object({ method: z.union([z.string(), z.array(z.string())]) });
+    const { method } = options.parse(Reflect.get(endpoint, 'options'));
+    return [method].flat().map((one) => ({ method: one, path }));
+  });
+  const exact = [...new Set([...DISABLED_PATHS, ...NEWLY_CLOSED])].flatMap((path) => {
+    const own = registered.filter((endpoint) => endpoint.path === path);
+    return own.length > 0 ? own : [{ method: 'POST', path }];
+  });
+  const prefixed = registered.filter((endpoint) => CLOSED_PREFIXES.some((prefix) => endpoint.path.startsWith(prefix)));
+  return [...exact, ...prefixed].map(({ method, path }) => ({
+    method,
+    path: path.replace(':id', 'abc').replace(':token', 'abc?callbackURL=/'),
+  }));
+}
+
+describe('closed to the public (ADR 0043, eigen-account/AC-32)', () => {
+  const signedIn = new Browser(app);
+  beforeAll(async () => {
+    const { email } = await invitedAndActivated('closed');
+    const response = await signedIn.post('/api/auth/sign-in/email', { email, password: PASSWORD });
+    expect(response.status).toBe(200);
+  });
+
+  // Anonymous and with a valid session.
+  test.each(closedEndpoints())('$method $path returns 404', async ({ method, path }) => {
+    const statuses: number[] = [];
+    for (const browser of [new Browser(app), signedIn]) {
+      const response =
+        method === 'GET' ? await browser.get(`/api/auth${path}`) : await browser.post(`/api/auth${path}`, {});
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toStrictEqual([404, 404]);
+  });
+
+  test('eigen-account/AC-32: the same session still gets a 200 from GET /get-session', async () => {
+    const response = await signedIn.get('/api/auth/get-session');
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ session: { sessionStrength: 'password' } });
   });
 });
 
@@ -92,9 +145,10 @@ describe('inviting (spec accounts/AC-5, AC-6)', () => {
     await inviteAndSend(auth, { name: 'Nieuwe Gebruiker', email });
     const mail = await latestMailTo(email);
 
-    expect(mail.subject).toBe(`Uitnodiging voor ${APP_NAME}`);
-    expect(mail.text).toContain('Hallo Nieuwe Gebruiker,');
-    expect(mail.text).toContain(`${APP_ORIGIN}/uitnodiging?token=`);
+    const invitationMail = createInvitationMail({ appName: APP_NAME, texts: accountMailTexts });
+    expect(mail.subject).toBe(invitationMail({ email, name: 'x', url: 'http://localhost/x' }).subject);
+    expect(mail.text).toContain(invitationGreeting('Nieuwe Gebruiker'));
+    expect(mail.text).toContain(`${APP_ORIGIN}${accountPaths.invitation}?token=`);
 
     const reset = await new Browser(app).post('/api/auth/reset-password', {
       token: tokenFrom(mail.text),

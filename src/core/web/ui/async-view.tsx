@@ -1,5 +1,5 @@
 import type { UseInfiniteQueryResult, UseQueryResult } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { uiTexts } from '../copy/ui.ts';
 import { ApiError } from '../lib/api-client.ts';
 import { Button } from './button.tsx';
@@ -19,19 +19,46 @@ interface AsyncViewProps<Data> {
 // An infinite list where only the next page failed: the loaded pages are still in data (TanStack v5), so the list
 // stays, with a notice below it that refetches only that page (fetchNextPage, not refetch). With refresh the stale
 // notice shows the error (resource-generator/AC-6); its "Opnieuw proberen" then also fetches only that page.
-function nextPageFailed<Data>(query: AsyncViewProps<Data>['query']): query is UseInfiniteQueryResult<Data> {
-  return 'isFetchNextPageError' in query && query.isFetchNextPageError && query.data !== undefined;
+// Which kind of fetch failed is read once per error: TanStack derives isFetchNextPageError from the fetch that runs now,
+// so during a new fetch it would change the notice, its retry and whether the list stays.
+function useNextPageFailed<Data>(query: AsyncViewProps<Data>['query']): boolean {
+  const current = {
+    count: query.errorUpdateCount,
+    error: query.error,
+    nextPage: 'isFetchNextPageError' in query && query.isFetchNextPageError,
+  };
+  const [seen, setSeen] = useState(current);
+  const isNew = seen.count !== current.count || seen.error !== current.error;
+  if (isNew) setSeen(current);
+  return (isNew ? current : seen).nextPage && query.isError && query.data !== undefined;
 }
 
-function NextPageError<Data>({ query }: { readonly query: UseInfiniteQueryResult<Data> }) {
+function NextPageError<Data>({ query }: { readonly query: AsyncViewProps<Data>['query'] }) {
   const errorText = useErrorText();
+  if (!('fetchNextPage' in query)) return null;
   return (
     <div role="alert" className="flex flex-col items-start gap-2">
       <p className="text-sm text-destructive">
         {uiTexts.loadMoreFailed} {errorText(query.error)}
       </p>
       <ErrorReference error={query.error} />
-      <Button variant="outline" busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+      <Button variant="outline" busy={query.isFetching} onClick={() => void query.fetchNextPage()}>
+        {uiTexts.retry}
+      </Button>
+    </div>
+  );
+}
+
+// A failed background refresh without the prop refresh: a notice above the content, which stays mounted.
+function RefreshError<Data>({ query }: { readonly query: AsyncViewProps<Data>['query'] }) {
+  const errorText = useErrorText();
+  return (
+    <div role="alert" className="flex flex-col items-start gap-2">
+      <p className="text-sm text-destructive">
+        {uiTexts.refreshFailed} {errorText(query.error)}
+      </p>
+      <ErrorReference error={query.error} />
+      <Button variant="outline" busy={query.isFetching} onClick={() => void query.refetch()}>
         {uiTexts.retry}
       </Button>
     </div>
@@ -75,11 +102,11 @@ function RefreshStatus<Data>({
   );
 }
 
-// With refresh the data stays on a server error; a 4xx always replaces it with the error view.
-function retainsData<Data>(query: AsyncViewProps<Data>['query'], refresh: AsyncViewProps<Data>['refresh']): boolean {
-  return (
-    refresh !== undefined && query.data !== undefined && !(query.error instanceof ApiError && query.error.status < 500)
-  );
+// Loaded data stays on a server or network error and on a 429 (try again later); any other 4xx says the data may no
+// longer be shown, so the error view replaces it.
+function retainsData<Data>(query: AsyncViewProps<Data>['query']): boolean {
+  const { error } = query;
+  return query.data !== undefined && !(error instanceof ApiError && error.status < 500 && error.status !== 429);
 }
 
 // Loading, error, empty and data in one place (framework §5): features never read isLoading or isError themselves.
@@ -92,6 +119,7 @@ export function AsyncView<Data>({
   children,
 }: AsyncViewProps<Data>) {
   const errorText = useErrorText();
+  const nextPage = useNextPageFailed(query);
   if (query.isPending) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
@@ -99,8 +127,7 @@ export function AsyncView<Data>({
       </p>
     );
   }
-  const nextPage = nextPageFailed(query);
-  if (query.isError && !retainsData(query, refresh) && !nextPage) {
+  if (query.isError && !retainsData(query) && !nextPage) {
     return (
       <div role="alert" className="flex flex-col items-start gap-3">
         <p className="text-sm text-destructive">{errorText(query.error)}</p>
@@ -114,9 +141,12 @@ export function AsyncView<Data>({
   if (query.data === undefined) return null;
   return (
     <>
-      {refresh === undefined ? null : (
+      {/* One child slot for both, so the content never remounts when a notice appears or goes. */}
+      {refresh !== undefined ? (
         <RefreshStatus query={query} refresh={refresh} failed={query.isError} nextPage={nextPage} />
-      )}
+      ) : query.isError && !nextPage ? (
+        <RefreshError query={query} />
+      ) : null}
       {isEmpty?.(query.data) === true
         ? (emptyContent ?? <p className="text-sm text-muted-foreground">{emptyText}</p>)
         : children(query.data)}
