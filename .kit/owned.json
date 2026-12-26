@@ -4,7 +4,7 @@
   "kit": "BramLambertJansen/template",
   "tag": null,
   "commit": "38756e04a39b62fdff218aa7f59ce908415b5c25",
-  "releaseHash": "sha256:82cf71eeea6b22641d0eaee0890ba9c31dda0c37549159bd6adec3dfa31eb89b",
+  "releaseHash": "sha256:9651ec794f7a3a681de3fa635a4922072fa8ee9657e4a99498e0cf38947d2d88",
   "kitFiles": {
     ".claude/agents/architect.md": "sha256:18b258f6b6731548efeb5161ee5deb25449e5f4fb63ff36149478d471e0a6085",
     ".claude/agents/developer.md": "sha256:0fe4062b8c2fa8c1c8f045360ea0dba6b62959840c32686ead7ca10120868ff8",
@@ -82,7 +82,7 @@
     "db/migrations/20261202120000_file_deletion_jobs.sql": "sha256:14d7afb18a4b8f2e3a3eb2f5fa53c9114f88b58ea834dd7d6c6d4d4e1be10122",
     "db/migrations/20261209120000_delete_account_recheck.sql": "sha256:71aa95f0af860f7b499a5948bc6323b584a2dd512458ba00314c287cf177b113",
     "db/migrations/20261210120000_audit_second_factor_reset.sql": "sha256:13362759001db4bd77c394157e552ae3c70795d976b45fce267c299a09f645fd",
-    "db/migrations/20261222000000_kit_trial.sql": "sha256:f7ea6c2e8671aed2888c757f37efe5b5a5fdb0f5cbdee60f2bc3c4b0b3fe50ff",
+    "db/migrations/20261222000000_kit_trial.sql": "sha256:a19353572ae75c79329b31bcb93ce73900227731c453f48eaa7f0b9a8f4064a2",
     "db/migrations/20261223120000_admin_recheck.sql": "sha256:3b387aea468f1055a75558b7e93e205ce300780806d3ac789370b8eae546ea87",
     "db/test.env": "sha256:e4e32e27c3488d84c0a3963a146237a419931f59df608cd43a5c8ea583ef58cd",
     "db/tests/account_blocking.sql": "sha256:b9754fe273a15f58c53be6570d6d494840fef087ff2cee824eeadca25f1a3b97",

@@ -5,3 +5,5 @@ create function app.kit_trial() returns integer
   as $$ select 1 $$;
 
 revoke all on function app.kit_trial() from public;
+
+-- migrate:down
