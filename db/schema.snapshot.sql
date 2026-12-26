@@ -1422,6 +1422,7 @@ CREATE TABLE public.files (
     upload_expires_at timestamp with time zone,
     completed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    kit_trial_note text,
     CONSTRAINT files_content_type_length CHECK (((char_length(content_type) >= 1) AND (char_length(content_type) <= 255))),
     CONSTRAINT files_filename_length CHECK (((char_length(filename) >= 1) AND (char_length(filename) <= 255))),
     CONSTRAINT files_filename_no_control CHECK ((filename !~ '[\u0001-\u001f\u007f-\u009f]'::text)),

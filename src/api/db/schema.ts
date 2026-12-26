@@ -40,4 +40,5 @@ export const files = pgTable('files', {
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
     .notNull()
     .default(sql`now()`),
+  kitTrialNote: text('kit_trial_note'),
 });
