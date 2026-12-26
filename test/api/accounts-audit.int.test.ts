@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, test } from 'vitest';
 import { z } from 'zod';
-import { inviteContract } from '../../src/shared/contracts/accounts.ts';
+import { accountContracts } from '../../src/shared/account.ts';
 import { uniqueEmail, type Browser } from '../auth/harness.ts';
 import { createAccountTestApp, json } from './account-harness.ts';
+
+const { inviteContract } = accountContracts;
 
 // Audit rows of the account routes (spec audit-log, part C, AC-22 to AC-27): invite, reinvite, block and unblock write
 // their row in the transaction of the route, with the request_id of the response; a refused action leaves nothing
@@ -184,7 +186,7 @@ describe('blocking and unblocking (audit/AC-25)', () => {
     expect(await rowsFor(requestIdOf(response))).toStrictEqual([]);
   });
 
-  test('two admins block each other at the same time: only the successful block has a row, the other LAST_ADMIN without a row', async () => {
+  test('two admins block each other at the same time: only the successful block has a row, the other is refused without a row', async () => {
     const [a, b] = [await mfaAdmin('Race A'), await mfaAdmin('Race B')];
     const { rows } = await t.migrator.query<{ user_id: string }>(
       "select user_id from public.user_roles where role = 'admin' and user_id not in ($1, $2)",

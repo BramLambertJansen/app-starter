@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, describe, expect, test } from 'vitest';
 import { createPool, createWithUser } from '../../src/core/api/db/testing.ts';
-import { latestMailTo, required, uniqueEmail } from './harness.ts';
+import { latestMailTo, required, uniqueEmail, invitationGreeting } from './harness.ts';
 import { mailsTo } from '../api/account-harness.ts';
 import { UserId } from '../../src/core/shared/ids.ts';
 
@@ -68,10 +68,10 @@ describe('last admin', () => {
     });
 
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-    // Whoever comes second is already demoted (FORBIDDEN) or runs into the rule within the lock (LAST_ADMIN).
+    // Whoever comes second is already demoted: the check after the lock refuses (spec rollenregister, AC-10a).
     const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
     const message: unknown = rejected?.reason instanceof Error ? rejected.reason.message : rejected?.reason;
-    expect(['LAST_ADMIN', 'FORBIDDEN']).toContain(message);
+    expect(message).toBe('FORBIDDEN');
     expect(remaining).toStrictEqual([winner]);
   });
 });
@@ -117,7 +117,7 @@ describe('admin:create', () => {
     expect(result.stdout).toContain(`✓ ${email}: new admin account`);
 
     const mail = await latestMailTo(email);
-    expect(mail.text).toContain('Hallo Nood Beheerder,');
+    expect(mail.text).toContain(invitationGreeting('Nood Beheerder'));
     const { rows } = await auth.query<{ id: string }>('select id from "user" where email = $1', [email]);
     expect(await roleOf(rows[0]?.id)).toBe('admin');
   });
@@ -172,6 +172,6 @@ describe('admin:create', () => {
 
     expect(result.status, result.stderr).toBe(0);
     const mail = await latestMailTo(email);
-    expect(mail.text).toContain('Hallo Nood Reset,');
+    expect(mail.text).toContain(invitationGreeting('Nood Reset'));
   });
 });

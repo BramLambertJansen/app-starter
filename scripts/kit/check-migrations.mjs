@@ -9,12 +9,15 @@
 // content (locally refs/remotes/template/main; when that is missing, the CLI entry fetches the template from
 // `template.repository` in `origin/main:.claude/gates.json`, spec template-repo). When origin/main or a needed template
 // cannot be read, the check fails: unreadable counts as an error.
+// An added migration that locks or loses data in a filled database gives a reason (spec migration-safety,
+// scripts/kit/migration-safety.mjs); the same template exception applies to it.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { vergelijkingsbasis } from './basis.mjs';
-import { downRegel, statements, upDeel } from './check-secdef.mjs';
+import { downDeel, statements, upDeel } from './check-secdef.mjs';
 import { isTemplateGates, templateUrl } from './gates-lezen.mjs';
+import { migrationSafetyLines } from './migration-safety.mjs';
 import { lexPostgres } from './postgres-tokens.mjs';
 
 export const DIR = 'db/migrations';
@@ -54,6 +57,8 @@ export function migratieRegels(wijzigingen, bestanden) {
 // `db/migrations/<bestand>:<regel>: <wat>; allowed: <vorm> (<R-id>)`.
 const DOWN_SQL =
   'SQL after -- migrate:down; allowed: only comments and whitespace, because a migration has no down (R-DB-07)';
+const DOWN_LIKE =
+  'looks like -- migrate:down, but dbmate does not take it for the marker and runs what follows as up; allowed: exactly `-- migrate:down` on its own line (R-DB-07)';
 const RLS_UIT =
   'disable row level security is not allowed; allowed: RLS stays enabled and forced, do not turn it off (R-DB-05)';
 const NO_FORCE =
@@ -315,20 +320,19 @@ function rlsFouten(sql) {
 }
 
 /**
- * The first statement after the down marker, or none.
+ * The lines before the down marker that look like it but are none for dbmate, and the first statement after the marker.
  * @param {string} sql
  * @returns {{ regel: number, melding: string }[]}
  */
 function downFouten(sql) {
-  const index = downRegel(sql);
-  if (index === -1) return [];
-  const eerste = statements(
-    sql
-      .split('\n')
-      .slice(index + 1)
-      .join('\n'),
-  )[0];
-  return eerste === undefined ? [] : [{ regel: index + 1 + eerste.regel, melding: DOWN_SQL }];
+  // Wider than the marker on purpose: \s and ^ of JavaScript also know the no-break space, \r and U+2028.
+  const up = upDeel(sql);
+  const lijkt = [...up.matchAll(/^[^\S\n]*--+\s*migrate(?:\s*:\s*down|\s+down[^\S\n]*$)/gim)].map(({ index }) => ({
+    regel: up.slice(0, index).split('\n').length,
+    melding: DOWN_LIKE,
+  }));
+  const eerste = statements(downDeel(sql))[0];
+  return eerste === undefined ? lijkt : [...lijkt, { regel: eerste.regel, melding: DOWN_SQL }];
 }
 
 /**
@@ -476,6 +480,30 @@ function volgorde(root, { bestaand, opMain, templateRef }) {
 }
 
 /**
+ * The safety rules on the added migrations (spec migration-safety). In an app a migration that is unchanged in the
+ * template is exempt; the template ref is read only when an added migration has an error.
+ * @param {string} root
+ * @param {Pick<Vergelijking, 'bestaand' | 'templateRef'>} vergelijking
+ * @returns {Oordeel}
+ */
+function veiligheid(root, { bestaand, templateRef }) {
+  const rood = ouderToegevoegd(root, bestaand)
+    .toegevoegd.filter((pad) => path.posix.dirname(pad) === DIR && pad.endsWith('.sql'))
+    .toSorted()
+    .map((pad) => {
+      const bestand = { naam: path.posix.basename(pad), sql: readFileSync(path.join(root, pad), 'utf8') };
+      return { pad, fouten: migrationSafetyLines([bestand]) };
+    })
+    .filter(({ fouten }) => fouten.length > 0);
+  const alle = rood.flatMap(({ fouten }) => fouten);
+  if (alle.length === 0 || isTemplate(root)) return { fouten: alle, templateOntbreekt: false };
+  if (gitOf(root, ['rev-parse', '--verify', '--quiet', `${templateRef}^{commit}`]) === undefined)
+    return { fouten: alle, templateOntbreekt: true };
+  const eigen = rood.filter(({ pad }) => !inTemplate(root, templateRef, pad));
+  return { fouten: eigen.flatMap(({ fouten }) => fouten), templateOntbreekt: false };
+}
+
+/**
  * What the worktree is compared with. Also used by migratie-volgorde.mjs.
  * @param {string} root
  * @param {string} base
@@ -502,7 +530,8 @@ export function baseOnleesbaar(base) {
 /**
  * @param {string} [root]
  * @param {string} [base]
- * @param {string} [templateRef] the ref of the template; only read in an app with an older added migration
+ * @param {string} [templateRef] the ref of the template; only read in an app with an older added migration or one
+ *   with a safety error
  * @returns {Oordeel}
  */
 export function migratieOordeel(root = '.', base = BASE, templateRef = TEMPLATE_REF) {
@@ -511,8 +540,12 @@ export function migratieOordeel(root = '.', base = BASE, templateRef = TEMPLATE_
   const { afsplitsing, bestaand, opMain } = punt;
   const regels = migratieRegels(wijzigingenSinds(root, afsplitsing), readdirSync(path.join(root, DIR)));
   if (bestaand === undefined) return { fouten: regels, templateOntbreekt: false };
-  const { fouten, templateOntbreekt } = volgorde(root, { bestaand, opMain, templateRef });
-  return { fouten: [...regels, ...fouten], templateOntbreekt };
+  const orde = volgorde(root, { bestaand, opMain, templateRef });
+  const veilig = veiligheid(root, { bestaand, templateRef });
+  return {
+    fouten: [...regels, ...orde.fouten, ...veilig.fouten],
+    templateOntbreekt: orde.templateOntbreekt || veilig.templateOntbreekt,
+  };
 }
 
 /**
@@ -561,7 +594,7 @@ function main() {
     process.exit(1);
   }
   console.info(
-    `✓ check:migrations: no changed or deleted migrations against origin/main, versions unique, new migrations later than the existing ones, no SQL after migrate:down, RLS nowhere off or unforced outside the form of R-DB-17`,
+    `✓ check:migrations: no changed or deleted migrations against origin/main, versions unique, new migrations later than the existing ones, no SQL after migrate:down, RLS nowhere off or unforced outside the form of R-DB-17, no added migration that locks or loses data without a reason`,
   );
 }
 

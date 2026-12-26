@@ -23,12 +23,16 @@ export const FLOOR = [
   '/package.json',
   '/pnpm-lock.yaml',
   '/pnpm-workspace.yaml',
+  '/osv-scanner.toml',
   '/.npmrc',
   '/mise.toml',
   '/scripts/kit/pr-merge.mjs',
   '/scripts/github-ruleset.mjs',
   '/.github/',
-  '/.claude/',
+  '/**/.claude/',
+  '/**/AGENTS.md',
+  '/**/CLAUDE*.md',
+  '/docs/app-skills/',
 ];
 
 /** @typedef {(endpoint: string) => unknown} Api */
@@ -62,14 +66,15 @@ function globSource(glob) {
 
 /**
  * A CODEOWNERS pattern as a regular expression: a leading slash anchors it, a pattern without a slash matches at
- * any depth, a trailing slash (or a name that is a directory) matches everything below it.
+ * any depth, a trailing slash (or a name that is a directory) matches everything below it. Capitals make no difference
+ * (stricter than GitHub): on some disks `docs/App-Skills/` is the same folder as `docs/app-skills/`.
  * @param {string} pattern @returns {RegExp}
  */
 export function patternRegex(pattern) {
   const anchored = pattern.startsWith('/') || pattern.slice(0, -1).includes('/');
   const body = pattern.replace(/^\//, '').replace(/\/$/, '');
   const prefix = anchored ? '^' : '^(?:.*/)?';
-  return new RegExp(`${prefix}${globSource(body)}(?:/.*)?$`);
+  return new RegExp(`${prefix}${globSource(body)}(?:/.*)?$`, 'iu');
 }
 
 /**
@@ -109,6 +114,11 @@ export function prReasons(raw, { repo, head }) {
   if (at(raw, 'draft') !== false) reasons.push('the PR is a draft');
   if (text(at(raw, 'base', 'ref')) !== 'main') reasons.push('the base is not main');
   if (text(at(raw, 'head', 'repo', 'full_name')) !== repo) reasons.push('the head is not in this repository (fork)');
+  const branch = text(at(raw, 'head', 'ref'));
+  // Spec starter-release: the whole content changes, also where no owner path is.
+  if (branch === '') reasons.push('the head branch of the PR cannot be read');
+  if (branch.startsWith('release/template-v'))
+    reasons.push(`a kit release (${branch}): the owner lands it in the GitHub UI`);
   const prHead = text(at(raw, 'head', 'sha'));
   if (prHead !== head)
     reasons.push(`the head of the PR (${prHead.slice(0, 7)}) is not the local HEAD (${head.slice(0, 7)})`);

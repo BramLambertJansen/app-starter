@@ -6,18 +6,21 @@ import type { JobLog } from '../../src/core/api/jobs/index.ts';
 import { createSmtpMailer } from '../../src/core/api/mail/smtp.ts';
 import * as limits from '../../src/core/shared/limits.ts';
 import { MAIL_BACKOFF_SECONDS } from '../../src/core/shared/limits.ts';
-import { inviteContract } from '../../src/shared/contracts/accounts.ts';
+import { accountContracts } from '../../src/shared/account.ts';
 import { APP_ORIGIN, Browser, required, uniqueEmail } from '../auth/harness.ts';
 import { outboxRows, rejection, seedAccount, seedRow, setSendAfter } from '../jobs/mail-harness.ts';
 import { closeMailWorkerHarness, deliverQueued, quiesceOutbox, runMailRound } from '../jobs/mail-worker-harness.ts';
 import { createAccountTestApp, json, mailCountNow, mailsTo, NEW_PASSWORD } from './account-harness.ts';
+import { accountPaths } from '../../src/shared/account.ts';
+
+const { inviteContract } = accountContracts;
 
 // The reset link via the outbox (spec mail-outbox, part D: outbox/AC-39 to AC-43), against the real stack: route,
 // Better Auth, `core.mail` from coreJobs as app_jobs, Mailpit and the database (`pnpm test:db`, R-TEST-01). The route
 // only puts a `core.password_reset` row in the outbox; the worker (one round, see test/jobs/mail-worker-harness.ts)
 // makes the link and sends the mail. SMTP outage is a real unreachable SMTP URL. OV-15 (recommendation): an account
 // that is not active gives last_error NOT_FOUND. The message text (outbox/AC-44) is in
-// src/web/features/accounts/account-reset-link.test.tsx and e2e/.
+// src/core/web/account/accounts/account-reset-link.test.tsx and e2e/.
 const t = createAccountTestApp();
 const jobsPool = createPool(required('JOBS_DATABASE_URL'), { applicationName: 'mail-outbox-reset-test', max: 4 });
 const withJob = createWithJob(jobsPool);
@@ -26,12 +29,13 @@ const extraAuths: Auth[] = [];
 // Better Auth with its own `sendMail` (the reset mail goes via Mailing, not via sendInvitation): SMTP unreachable,
 // port 1 refuses the connection.
 function smtpDown(): Auth {
-  const unreachable = createSmtpMailer('smtp://127.0.0.1:1', 'no-reply@template.test');
+  const unreachable = createSmtpMailer('smtp://127.0.0.1:1', 'no-reply@template.test', { requireTls: false });
   const auth = createAuth({
     origin: APP_ORIGIN,
     secret: required('AUTH_SECRET'),
     databaseUrl: required('AUTH_DATABASE_URL'),
     clientIpHeader: required('CLIENT_IP_HEADER'),
+    paths: accountPaths,
     sendInvitation: () => Promise.resolve(),
     sendMail: unreachable,
     passwordHashing: testPasswordHashing,
@@ -99,7 +103,8 @@ async function resetMails(email: string) {
 
 // The reset link has `&soort=reset`; tokenFrom from the harness would take that along.
 function resetTokenFrom(text: string): string {
-  const match = /\/uitnodiging\?token=([^&\s]+)&soort=reset/.exec(text);
+  const afterPath = text.split(`${APP_ORIGIN}${accountPaths.invitation}`)[1] ?? '';
+  const match = /^\?token=([^&\s]+)&soort=reset/.exec(afterPath);
   if (match?.[1] === undefined) throw new Error('no reset link (soort=reset) in the mail');
   return decodeURIComponent(match[1]);
 }
@@ -192,7 +197,7 @@ describe('reset link via the outbox (outbox/AC-39)', () => {
 
     const mails = await resetMails(user.email);
     expect(mails).toHaveLength(1);
-    expect(mails[0]?.text).toContain(`${APP_ORIGIN}/uitnodiging?token=`);
+    expect(mails[0]?.text).toContain(`${APP_ORIGIN}${accountPaths.invitation}?token=`);
     expect(mails[0]?.text).toContain('&soort=reset');
     expect((await singleRow(user.userId)).sent_at).not.toBeNull();
     expect((await applyReset(resetTokenFrom(mails[0]?.text ?? ''))).status).toBe(200);
@@ -433,7 +438,7 @@ describe('SMTP outage and recovery (outbox/AC-43)', () => {
         .rows,
     );
     const text = `${stored}\n${logged.join('\n')}\n${jobLogged.join('\n')}`;
-    for (const secret of [user.email, '/uitnodiging', 'soort=reset', 'ECONNREFUSED', '127.0.0.1']) {
+    for (const secret of [user.email, accountPaths.invitation, 'soort=reset', 'ECONNREFUSED', '127.0.0.1']) {
       expect(text).not.toContain(secret);
     }
 

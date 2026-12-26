@@ -1,13 +1,7 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {
-  authGateway,
-  sendCoreMail,
-  type Auth,
-  type AuthGateway,
-  type CreateAuthConfig,
-  type Invitation,
-} from '../auth/index.ts';
+import { createInvitationMail } from '../account/invitation-mail.ts';
+import { authGateway, sendCoreMail, type Auth, type AuthGateway, type CreateAuthConfig } from '../auth/index.ts';
 import type { WithJob, WithUser } from '../db/types.ts';
 import { createDevLogin, devAuthSteps, type DevLoginConfig } from '../dev/login-as.ts';
 import type { Env } from '../env.ts';
@@ -25,11 +19,20 @@ import {
   type JobsConfig,
   type JobsRunner,
 } from '../jobs/index.ts';
+import type { AccountMailTexts } from '../../shared/account/mail-texts.ts';
+import type { AccountPaths } from '../../shared/account/paths.ts';
+import { assert } from '../../shared/assert.ts';
 import { unsafeCast } from '../../shared/unsafe-cast.ts';
-import type { Mail, SendMail } from '../mail/smtp.ts';
+import { senderAddress } from '../mail/sender.ts';
+import type { SendMail, SmtpMailerOptions } from '../mail/smtp.ts';
 import { writeJsonLine, type RequestLog } from '../obs/request-log.ts';
 import { guardWithUser } from '../outbound/index.ts';
-import type { FileLimits } from '../../shared/limits.ts';
+import {
+  isValidSessionIdle,
+  SESSION_IDLE_MIN_SECONDS,
+  SESSION_IDLE_SECONDS,
+  type FileLimits,
+} from '../../shared/limits.ts';
 import { createLocalFileStorage } from '../storage/local.ts';
 import type { FileStorage } from '../storage/port.ts';
 import { createFileService, type FileService } from '../storage/service.ts';
@@ -79,9 +82,16 @@ export interface ServerJobsDeps {
 // What is the app's own (R-LAYER-02: as an argument, core imports nothing from the app).
 export interface ServerConfig<Services, Name extends string> {
   readonly appName: string;
+  // Idle time of a session in seconds (spec idle-sign-out). Required: an app that forgets it would run the server at
+  // another time than the browser.
+  readonly sessionIdleSeconds: number;
   // One field, so TypeScript enforces that every role of the registry has a seed account.
   readonly devLogin: DevLoginConfig<Name>;
-  readonly invitationMail: (invitation: Invitation) => Mail;
+  // The account module as the app registers it; {} as mailTexts gives the kit texts.
+  readonly account: {
+    readonly paths: AccountPaths;
+    readonly mailTexts: AccountMailTexts;
+  };
   // The login policy of the app; gets the guarded withUser.
   readonly loginRequiresMfa: (withUser: WithUser) => (userId: string) => Promise<boolean>;
   // deps.files: the file service from config.files (spec create-server, AC-12); without config.files the key is absent.
@@ -108,7 +118,7 @@ export interface ServerParts {
   // The job core.purge (src/core/api/db/purge-app.ts): the SQL stays in the database module.
   readonly purgeAppTables: (withJob: WithJob, signal?: AbortSignal) => Promise<unknown>;
   readonly createAuth: (config: CreateAuthConfig) => Auth;
-  readonly createMailer: (smtpUrl: string, from: string) => SendMail;
+  readonly createMailer: (smtpUrl: string, from: string, options: SmtpMailerOptions) => SendMail;
   readonly startServer: (app: App, options: ServeOptions) => Promise<RunningServer>;
 }
 
@@ -197,11 +207,25 @@ function createStart({ parts, env, auth }: StartDeps, webApp: App, jobs: JobsCon
   };
 }
 
+// Outside local and test the mail server must offer TLS (spec create-server, "Start-up checks for mail and
+// environment"). The env schema already refuses an unusable MAIL_FROM.
+function createSendMail(env: Env, parts: ServerParts): SendMail {
+  const from = senderAddress(env.appOrigin, env.mailFrom);
+  assert(from !== null, 'MAIL_FROM is not a plain email address');
+  const requireTls = env.appEnv !== 'local' && env.appEnv !== 'test';
+  return parts.createMailer(env.smtpUrl, from, { requireTls });
+}
+
 export function composeServer<Services, Name extends string>(
   config: ServerConfig<Services, Name>,
   env: Env,
   parts: ServerParts,
 ): ComposedServer {
+  // Before anything is created (spec idle-sign-out): a server at another idle time than the app meant does not start.
+  assert(
+    isValidSessionIdle(config.sessionIdleSeconds),
+    `sessionIdleSeconds must be a whole number from ${String(SESSION_IDLE_MIN_SECONDS)} to ${String(SESSION_IDLE_SECONDS)}`,
+  );
   // Also outside a route (the login policy) the outbound client refuses inside withUser (spec uitgaande-client).
   const withUser = guardWithUser(
     unsafeCast<WithUser>(
@@ -213,18 +237,22 @@ export function composeServer<Services, Name extends string>(
     parts.withJob,
     'withJob returns what work returns; the type of parts only lacks the generic T',
   );
-  const sendMail = parts.createMailer(env.smtpUrl, `no-reply@${new URL(env.appOrigin).hostname}`);
+  // First, so a wrong key in the own mail texts stops the start before anything is made.
+  const invitationMail = createInvitationMail({ appName: config.appName, texts: config.account.mailTexts });
+  const sendMail = createSendMail(env, parts);
   // One instance for services, gateway, dev login and closing the pool.
   const auth = parts.createAuth({
     origin: env.authBaseUrl,
     secret: env.authSecret,
     databaseUrl: env.authDatabaseUrl,
     clientIpHeader: env.clientIpHeader,
-    sendInvitation: (invitation) => sendMail(config.invitationMail(invitation)),
+    paths: config.account.paths,
+    sendInvitation: (invitation) => sendMail(invitationMail(invitation)),
     // The mails of an email change (spec eigen-account).
     sendMail,
     appName: config.appName,
     loginRequiresMfa: config.loginRequiresMfa(withUser),
+    sessionIdleSeconds: config.sessionIdleSeconds,
   });
 
   // One FileService for createServices (ctx.services.files), buildApp (limits and dev route) and the jobs of the app.

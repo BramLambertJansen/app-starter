@@ -6,15 +6,16 @@
 // It does not write existing tests (permissions.test.ts, the menu test): it prints the exact change and the main session
 // applies it with Edit and names it with a reason in the PR (OV-4). It does write permissions.ts and app.ts: they are
 // no gate any more (ADR 0046 point 32); the reviewer checks a new permission or route (R-WORK-09, ADR 0089 point 8). When a target already exists, it writes nothing (OV-5).
-// Neither does it write test/security/resources.ts (spec security-suite, PR 4): it prints the declaration (routeClassificatie and
-// resources, samples as INVULLEN) and the tester takes it over and fills in the samples. The same holds for the lines of
-// PERMISSIE_ORACLE in test/security/fixtures.ts (spec suite-volgt-contract): printed, not written.
+// Neither does it write test/security/app/resources.ts (spec security-suite, PR 4): it prints the declaration (APP_ROUTES
+// and APP_RESOURCES, samples as INVULLEN) and the tester takes it over and fills in the samples. The same holds for the
+// lines of APP_ORACLE in test/security/app/oracle.ts (spec suite-volgt-contract): printed, not written.
 // Templates in scripts/kit/templates/; check:new-resource proves that the output passes gate:fast (OV-7).
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { unpluginRouterGeneratorFactory } from '@tanstack/router-plugin';
 import * as prettier from 'prettier';
+import ts from 'typescript';
 import { roles } from '../../src/shared/roles.ts';
 import { unsafeCast } from '../../src/core/shared/unsafe-cast.ts';
 
@@ -120,6 +121,39 @@ function leesAls(root, pad) {
   return existsSync(path.join(root, pad)) ? lees(root, pad) : null;
 }
 
+const KIT_PERMISSIONS = 'src/core/shared/permissions.ts';
+const KIT_COPY = 'src/core/web/copy';
+
+/**
+ * The names the kit has for this resource: its permissions and its text groups, in every file of src/core/web/copy
+ * (tests not counted). A missing kit file or folder means none.
+ * @param {string} root
+ * @param {Namen} n
+ * @returns {string[]}
+ */
+function kitNamen(root, n) {
+  const sleutel = new RegExp(`^\\s*'(${n.naam}:[^']+)'\\s*:`, 'gm');
+  const permissies = [...(leesAls(root, KIT_PERMISSIONS) ?? '').matchAll(sleutel)].map(
+    (match) => `kit permission ${String(match[1])} (${KIT_PERMISSIONS})`,
+  );
+  return [...permissies, ...kitTeksten(root, n)];
+}
+
+/**
+ * @param {string} root
+ * @param {Namen} n
+ * @returns {string[]}
+ */
+function kitTeksten(root, n) {
+  if (!existsSync(path.join(root, KIT_COPY))) return [];
+  const groep = new RegExp(`^  ${n.naamCamel}: `, 'm');
+  return readdirSync(path.join(root, KIT_COPY))
+    .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))
+    .sort()
+    .filter((file) => groep.test(lees(root, `${KIT_COPY}/${file}`)))
+    .map((file) => `kit text group copy.${n.naamCamel} (${KIT_COPY}/${file})`);
+}
+
 /**
  * What already exists and clashes; empty when the name is free.
  * @param {string} root
@@ -136,6 +170,7 @@ export function botsingen(root, n) {
     `src/web/routes/${n.naam}.tsx`,
   ].filter((pad) => existsSync(path.join(root, pad)));
   const permissies = lees(root, 'src/shared/permissions.ts').includes(`'${n.naam}:`) ? [`permissie ${n.naam}:*`] : [];
+  const kit = kitNamen(root, n);
   const tekst = new RegExp(`^  ${n.naamCamel}: `, 'm').test(lees(root, 'src/web/copy/ui.ts'))
     ? [`teksten copy.${n.naamCamel}`]
     : [];
@@ -143,7 +178,7 @@ export function botsingen(root, n) {
   const migraties = readdirSync(path.join(root, 'db/migrations'))
     .filter((bestand) => tabel.test(lees(root, `db/migrations/${bestand}`)))
     .map((bestand) => `tabel ${n.tabel} in db/migrations/${bestand}`);
-  return [...paden, ...permissies, ...tekst, ...migraties];
+  return [...paden, ...kit, ...permissies, ...tekst, ...migraties];
 }
 
 /**
@@ -195,12 +230,50 @@ function voegIn(bestand, plek, invoeging) {
  * @param {string} extra
  */
 function breidLijstUit(bestand, lijst, extra) {
-  const match = lijst.exec(bestand.tekst);
-  if (match?.[1] === undefined)
+  const match = new RegExp(lijst, 'd').exec(bestand.tekst);
+  const plek = match?.indices?.[1];
+  if (match?.[1] === undefined || plek === undefined)
     throw new NewResourceError(`${bestand.pad}: ${String(lijst)} not found; add the resource there yourself`);
   const inhoud = match[1].trim().replace(/,$/, '');
-  const nieuw = match[0].replace(match[1], inhoud === '' ? extra : `${inhoud}, ${extra}`);
-  return bestand.tekst.replace(match[0], () => nieuw);
+  const nieuw = inhoud === '' ? extra : `${inhoud}, ${extra}`;
+  // By position: an empty list has no content to search for.
+  return bestand.tekst.slice(0, plek[0]) + nieuw + bestand.tekst.slice(plek[1]);
+}
+
+/**
+ * The object literal of `const <naam> = { … }`, behind a type annotation, `as const` or `satisfies`.
+ * @param {{ tekst: string, pad: string }} bestand
+ * @param {string} naam
+ */
+function objectVan(bestand, naam) {
+  const bron = ts.createSourceFile(bestand.pad, bestand.tekst, ts.ScriptTarget.Latest, true);
+  const declaratie = bron.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find(({ name }) => ts.isIdentifier(name) && name.text === naam);
+  let waarde = declaratie?.initializer;
+  while (waarde !== undefined && (ts.isAsExpression(waarde) || ts.isSatisfiesExpression(waarde)))
+    waarde = waarde.expression;
+  if (waarde === undefined || !ts.isObjectLiteralExpression(waarde))
+    throw new NewResourceError(`${bestand.pad}: 'const ${naam} = {' not found; add the resource there yourself`);
+  return waarde;
+}
+
+/**
+ * Add `regels` as the last rows between the braces of the constant `naam`, and nowhere else.
+ * @param {{ tekst: string, pad: string }} bestand
+ * @param {string} naam
+ * @param {string} regels
+ */
+function voegInConstante(bestand, naam, regels) {
+  const object = objectVan(bestand, naam);
+  const laatste = object.properties.at(-1);
+  const komma = laatste !== undefined && !object.properties.hasTrailingComma;
+  const sluit = object.getEnd() - 1;
+  const voor = bestand.tekst.slice(0, sluit).trimEnd();
+  // The comma goes right behind the last row, so never inside a comment that follows it.
+  const rijen = komma ? `${voor.slice(0, laatste.getEnd())},${voor.slice(laatste.getEnd())}` : voor;
+  return `${rijen}${regels}\n${bestand.tekst.slice(sluit)}`;
 }
 
 /** @param {string} tekst @param {string} pad */
@@ -314,11 +387,7 @@ function permissieEnApp(root, n, rollen) {
   const regels = `\n  // ${n.naam} (spec docs/specs/${n.naam}.md, pnpm new:resource).\n  '${n.naam}:read': { roles: [${rollen.map((rol) => `'${rol}'`).join(', ')}] },\n  '${n.naam}:write': { roles: [${rollen.map((rol) => `'${rol}'`).join(', ')}] },`;
   const permissies = 'src/shared/permissions.ts';
   return {
-    [permissies]: voegIn(
-      bestand(lees(root, permissies), permissies),
-      { anker: '\n});', tot: 'export type Permission' },
-      regels,
-    ),
+    [permissies]: voegInConstante(bestand(lees(root, permissies), permissies), 'ownPermissions', regels),
     'src/api/app.ts': app(root, n),
   };
 }
@@ -333,7 +402,7 @@ function gateInhoud(root, n, rollen) {
   const testRegels = `\n  '${n.naam}:read': [${rollen.map((rol) => `'${rol}'`).join(', ')}],\n  '${n.naam}:write': [${rollen.map((rol) => `'${rol}'`).join(', ')}],`;
   const test = 'src/shared/permissions.test.ts';
   return {
-    [test]: voegIn(bestand(lees(root, test), test), { anker: '\n};', tot: 'const entries' }, testRegels),
+    [test]: voegInConstante(bestand(lees(root, test), test), 'own', testRegels),
     ...menuTest(root, n, rollen),
   };
 }
@@ -369,7 +438,7 @@ function menuTest(root, n, rollen) {
   return nieuw === tekst ? {} : { [pad]: nieuw };
 }
 
-const RESOURCES = 'test/security/resources.ts';
+const RESOURCES = 'test/security/app/resources.ts';
 // The routes from scripts/kit/templates/contract.ts.tmpl, with the action the suite expects with them.
 const ACTIES = [
   { methode: 'GET', achter: '', actie: 'list' },
@@ -380,7 +449,7 @@ const ACTIES = [
 
 /**
  * The declaration for the security suite (spec security-suite, "Wat niet generiek kan"): one line per route in
- * routeClassificatie and one line in resources. Every structure is a separate content against the original, so that every
+ * APP_ROUTES and one line in APP_RESOURCES. Every structure is a separate content against the original, so that every
  * change fits the current file on its own. Empty when the file is not there.
  * @param {string} root
  * @param {Namen} n
@@ -413,28 +482,27 @@ function declaratieInhoud(root, n, rollen) {
   ].join('');
   const bron = bestand(tekst, RESOURCES);
   return [
-    { [RESOURCES]: voegIn(bron, { anker: '\n};', tot: 'export const resources' }, routes) },
-    { [RESOURCES]: voegIn(bron, { anker: '\n};', tot: 'export const probeRouteClassificatie' }, regel) },
+    { [RESOURCES]: voegInConstante(bron, 'APP_ROUTES', routes) },
+    { [RESOURCES]: voegInConstante(bron, 'APP_RESOURCES', regel) },
   ];
 }
 
-const FIXTURES = 'test/security/fixtures.ts';
+const ORACLE = 'test/security/app/oracle.ts';
 
 /**
- * The lines for PERMISSIE_ORACLE (spec suite-volgt-contract, design 2): without `<naam>:read` and `<naam>:write` in the oracle
- * security/AC-4 is red as soon as permissions.ts has them. Separate from resources.ts; empty when fixtures.ts is not there.
+ * The lines for APP_ORACLE (spec suite-volgt-contract, design 2): without `<naam>:read` and `<naam>:write` in the oracle
+ * security/AC-4 is red as soon as permissions.ts has them. Separate from resources.ts; empty when oracle.ts is not there.
  * @param {string} root
  * @param {Namen} n
  * @param {readonly string[]} rollen
  * @returns {Record<string, string>[]} per change: path → new content
  */
 function oracleInhoud(root, n, rollen) {
-  const tekst = leesAls(root, FIXTURES);
+  const tekst = leesAls(root, ORACLE);
   if (tekst === null) return [];
   const lijst = rollen.map((rol) => `'${rol}'`).join(', ');
   const regels = `\n  '${n.naam}:read': [${lijst}],\n  '${n.naam}:write': [${lijst}],`;
-  const plek = { anker: '\n} as const satisfies', tot: 'export type ActorSoort' };
-  return [{ [FIXTURES]: voegIn(bestand(tekst, FIXTURES), plek, regels) }];
+  return [{ [ORACLE]: voegInConstante(bestand(tekst, ORACLE), 'APP_ORACLE', regels) }];
 }
 
 /**
@@ -506,7 +574,7 @@ export function bestandsplan(n, versie) {
       'docs/operations/privacyregister.md',
     ],
     gates: ['src/shared/permissions.test.ts', 'src/web/routes.test.tsx'],
-    declaratie: [RESOURCES, FIXTURES],
+    declaratie: [RESOURCES, ORACLE],
   };
 }
 
@@ -652,7 +720,7 @@ function verslag(p, proef) {
       ? []
       : [
           '',
-          'Security suite: the tester sets this declaration with Edit and fills in the samples (INVULLEN); the lines for PERMISSIE_ORACLE (test/security/fixtures.ts) go along unchanged:',
+          'Security suite: the tester sets this declaration with Edit and fills in the samples (INVULLEN); the lines for APP_ORACLE (test/security/app/oracle.ts) go along unchanged:',
           ...p.declaratie.flatMap(blok),
         ];
   return [

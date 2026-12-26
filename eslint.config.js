@@ -212,11 +212,35 @@ const GUARD_BEFORE_LOAD =
   "Property[computed=false][key.name='beforeLoad'][value.type='CallExpression'][value.callee.name='guard'][value.arguments.length=1][value.arguments.0.type='Literal'][value.arguments.0.value=/^/]";
 const SESSIE_GUARD =
   "ImportDeclaration[importKind!='type'][source.value='#web/lib/session.ts'] > ImportSpecifier[importKind!='type'][imported.name='guard'][local.name='guard']";
+// The other form, the thin route file of a module screen (spec account-module): the options are one spread of
+// `accountRoutes.<screen>` from '#web/lib/account.ts' and then `component`, the screen of core that belongs to it.
+const ACCOUNT_SCREENS = [
+  { screen: 'accounts', component: 'AccountsPage', source: '#core/web/account/accounts/accounts-page.tsx' },
+  { screen: 'invitation', component: 'InvitationPage', source: '#core/web/account/invitation/invitation-page.tsx' },
+];
+const named = (source, name) =>
+  `ImportDeclaration[importKind!='type'][source.value='${source}'] > ImportSpecifier[importKind!='type'][imported.name='${name}'][local.name='${name}']`;
+const thinOptions = ({ screen, component }) =>
+  "ObjectExpression[properties.length=2][properties.0.type='SpreadElement'][properties.0.argument.type='MemberExpression']" +
+  "[properties.0.argument.computed=false][properties.0.argument.object.name='accountRoutes']" +
+  `[properties.0.argument.property.name='${screen}'][properties.1.type='Property'][properties.1.computed=false]` +
+  `[properties.1.key.name='component'][properties.1.value.name='${component}']`;
+const THIN_OPTIONS = `:matches(${ACCOUNT_SCREENS.map(thinOptions).join(', ')})`;
+const GUARDED_ROUTE = `${FILE_ROUTE}:not(:has(> ${THIN_OPTIONS}.arguments))`;
+const THIN_SELECTORS = [
+  `${FILE_ROUTE} > ObjectExpression.arguments:has(> SpreadElement[argument.object.name='accountRoutes']):not(${THIN_OPTIONS})`,
+  ...ACCOUNT_SCREENS.flatMap((entry) =>
+    [named('#web/lib/account.ts', 'accountRoutes'), named(entry.source, entry.component)].map(
+      (required) => `Program:not(:has(${required})) ${FILE_ROUTE} > ${thinOptions(entry)}.arguments`,
+    ),
+  ),
+];
 const ROUTE_GUARD_SELECTORS = [
   `${FILE_ROUTE}:not([arguments.0.type='ObjectExpression'])`,
-  `${FILE_ROUTE} > ObjectExpression.arguments:not(:has(> ${GUARD_BEFORE_LOAD}))`,
-  `Program:not(:has(${SESSIE_GUARD})) ${FILE_ROUTE}`,
+  `${FILE_ROUTE} > ObjectExpression.arguments:not(:has(> ${GUARD_BEFORE_LOAD})):not(${THIN_OPTIONS})`,
+  `Program:not(:has(${SESSIE_GUARD})) ${GUARDED_ROUTE}`,
   `Program:has(:matches(FunctionDeclaration[id.name='guard'], VariableDeclarator[id.name='guard'])) ${FILE_ROUTE}`,
+  ...THIN_SELECTORS,
 ];
 // Only file routes, and the ErrorBoundary of the router stays on.
 const CODE_ROUTE = '/^(createRoute|createLazyRoute|createLazyFileRoute)$/';
@@ -248,9 +272,9 @@ const railConfigs = [
   restrict(
     'route-guard',
     ['src/web/routes/**/*.{ts,tsx}'],
-    ['src/web/routes/login.tsx', 'src/web/routes/uitnodiging.tsx'],
+    ['src/web/routes/login.tsx'],
     "Every screen route in src/web/routes sets `beforeLoad: guard('<permissie>')` in createFileRoute(…)({ … }), with guard from " +
-      "'#web/lib/session.ts' (R-WEB-01, R-EXC-03); exception only login.tsx and uitnodiging.tsx.",
+      "'#web/lib/session.ts' (R-WEB-01, R-EXC-03); exception only login.tsx.",
     ROUTE_GUARD_SELECTORS,
   ),
   restrict(
@@ -421,8 +445,8 @@ const railConfigs = [
   restrict(
     'hono',
     SRC,
-    ['src/core/**'],
-    'Hono only in src/core: a route comes from defineRoute(), the app from createApp() (ADR 0040).',
+    ['src/core/api/http/**', 'src/core/api/obs/**'],
+    'Hono only in src/core/api/http and src/core/api/obs: a route comes from defineRoute(), the app from createApp() (ADR 0040).',
     [fromModule('/^(hono|@hono\\/[^/]+)(\\/|$)/')],
   ),
   restrict(
@@ -437,7 +461,7 @@ const railConfigs = [
   // function under another name; there the review stays the boundary.
   restrict(
     'lijstquery',
-    ['src/api/**/*.ts'],
+    ['src/api/**/*.ts', 'src/core/api/account/**/*.ts'],
     TESTS,
     'List query: decode the cursor with decodeListCursor and escape the search term with containsPattern from ' +
       '#core/api/route/list-query.ts; make the cursor with search.encodeCursor. No own copy (spec lijstpagina, lesson #662).',
@@ -446,7 +470,8 @@ const railConfigs = [
   // Style in screens only via the kit (framework §7, spec klassenrail): className as a plain string with layout tokens.
   restrict(
     'klassen',
-    ['src/web/features/**/*.{ts,tsx}', 'src/web/routes/**/*.{ts,tsx}'],
+    // The screens of the account module in core follow the same rule.
+    ['src/web/features/**/*.{ts,tsx}', 'src/web/routes/**/*.{ts,tsx}', 'src/core/web/account/**/*.{ts,tsx}'],
     ['**/*.test.{ts,tsx}'],
     'In features/ and routes/ only layout classes as a plain string (flex, grid, gap, padding, width); colour, ' +
       'typography, border, shadow, arbitrary values, `!`, `dark:` and `style` come from components. Use `Text`, ' +

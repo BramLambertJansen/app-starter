@@ -1,8 +1,9 @@
 # Golden path: a feature through every layer
 
-The build order for the app. The route (light, full, risk) is stated in the PR; this path describes the full work. Order:
-first the approved spec, then from database to screen. Each step points to the file that demonstrates it; copy from the
-account management feature (`src/api/routes/accounts.ts` and friends).
+The build order for the app. The route (lite, full, ultra) is stated in the PR; this path describes full and ultra work. Order:
+first the intake with the plan card (skill `intake`), then the reviewed brief (full) or the approved spec (ultra), and from there from database to screen. Each step points to the file that demonstrates it; copy from the
+files feature (`src/api/routes/files.ts` and friends). Account management is in core
+(`src/core/shared/account/`, `src/core/api/account/`): look there for a list with search and sorting.
 
 ## Start with `pnpm new:resource <name>`
 
@@ -17,25 +18,29 @@ writing; if a target already exists, nothing is written.
    `db/migrations/<timestamp>_<name>.sql`, `src/api/routes/<name>.ts`, `src/web/features/<name>/queries.ts`,
    `src/web/features/<name>/<name>-page.tsx`, `src/web/routes/_app/<name>.tsx`), and registers the permissions `<name>:read` and
    `<name>:write`. It prints, and does not write, the changes to existing tests (`src/shared/permissions.test.ts`,
-   `src/web/routes.test.tsx`) and to the security declaration (`test/security/resources.ts`, `test/security/fixtures.ts`).
+   `src/web/routes.test.tsx`) and to the security declaration (`test/security/app/resources.ts`, `test/security/app/oracle.ts`).
    Apply those with a reason in the PR.
-3. **A new resource is risk work** (new table, permission and routes): full route, the tester writes the tests first (pgTAP
+3. **A new resource is ultra** (new table, permission and routes): the tester writes the tests first (pgTAP
    per policy, integration, e2e), then the developer builds the handlers. The security samples the generator prints for
-   `test/security/resources.ts` are `INVULLEN` placeholders: the tester fills them in, and `pnpm test:db` stays red until
+   `test/security/app/resources.ts` are `INVULLEN` placeholders: the tester fills them in, and `pnpm test:db` stays red until
    then. A PR holds at most one new migration; add the fields with column grants to the generated, not yet committed
-   migration. Besides the files above the generator also touches `docs/operations/privacyregister.md`, `src/shared/ids.ts`
+   migration. A create on such a table is written as SQL, as in `src/api/routes/files.ts` (`startFileRoute`): `tx.insert()` of
+   Drizzle names every column, also `owner_id`, so the database refuses it and the route answers 403 `FORBIDDEN`. Besides the files above the generator also touches `docs/operations/privacyregister.md`, `src/shared/ids.ts`
    and `db/ids.json`, `src/shared/limits.ts` and `src/web/copy/ui.ts`; review those changes too.
 
 ## Steps
 
-1. **Spec** with status `approved`: `docs/specs/<name>.md` from `docs/specs/_template.md` (routes, error codes, texts, ACs,
+1. **Brief** (full, skill `spec`), or on ultra a **spec** with status `approved`: `docs/specs/<name>.md` from `docs/specs/_template.md` (routes, error codes, texts, ACs,
    test plan).
 2. **Migration** with RLS (enabled and forced), explicit grants and policies using `(select app.current_user_id())`, or a
-   view owned by `app_definer`. pgTAP per policy by name: `db/tests/`. A new function gets a line in
-   `db/tests/functies.sql`. `db/tests/schrijfbaarheid.sql` guards mandatory insert fields and read visibility for deletes
-   by `app_definer`: a trigger as an insert source or a newly detected delete table needs an executed probe there. A new
-   table also registers in `app.retention`.
-3. **Generate the schema**: `pnpm db:generate` (snapshot and `src/api/db/schema.ts`); a new id column goes in `db/ids.json`.
+   view owned by `app_definer`. pgTAP per policy by name: `db/tests/`. A new function gets a row in
+   `db/tests/app/functions.psql`. `db/tests/schrijfbaarheid.sql` guards mandatory insert fields and read visibility for
+   deletes by `app_definer`: a trigger as an insert source or a newly detected delete table needs an executed probe, in
+   `db/tests/app/writability.psql` with its sample rows in `db/tests/app/writability-rows.psql`. A table with a period
+   goes in `db/tests/app/purge.psql`, a security exception in `db/tests/app/security.psql`. These files hold only rows
+   with literal values; the kit files in `db/tests` are not edited. A new table also registers in `app.retention`.
+3. **Generate the schema**: `pnpm db:generate` (snapshot, `src/core/api/db/schema.ts` and `src/api/db/schema.ts`); a new id column goes in `db/ids.json`.
+   Without a local database: stop after the migration and say so; never write the three files by hand.
 4. **Permission** and **error code**: `src/shared/permissions.ts`, `src/shared/errors.ts`, text in `src/web/copy/errors.ts`.
 5. **Contract** (zod, `.strict()`): `src/shared/contracts/<name>.ts`, included in `src/shared/contracts/index.ts`. GET and
    DELETE fields only `z.string()`, `z.enum()`, string `z.literal()`, `z.coerce.number()` or `z.stringbool()`, and the
@@ -43,7 +48,7 @@ writing; if a target already exists, nothing is written.
    `createApp` throws.
 6. **Integration tests** before the handler (disallowed role, role with the beheer flag without MFA, invalid input, ACs):
    `test/api/<name>.int.test.ts` with the test kit (`beginTestDb`, `asUser`). For a new or widened permission the tester
-   writes them (risk route); otherwise the developer writes them first.
+   writes them (ultra); otherwise the developer writes them first.
 7. **Route** with `defineRoute` and `tx`: `src/api/routes/<name>.ts`, included in `src/api/app.ts`. Anything outside the
    database goes through `ctx.services` (`src/api/services.ts`). A list route decodes the cursor with `decodeListCursor`
    and makes `q` fit for `ilike` with `containsPattern`, both from `#core/api/route/list-query.ts`.
@@ -53,16 +58,19 @@ writing; if a target already exists, nothing is written.
    with search and sorting in the search params uses `defineListSearch`, `useListSearch`, `uniqueById` and `ListToolbar`;
    a list with "Meer laden" is `DataTable` with `loadMore` inside `AsyncView` with `refresh` (shape:
    `src/web/features/files/files-page.tsx`). A plain `Table` only for a fixed table without pagination.
+   No component fits: skill `new-component`. An own component goes in `src/web/ui/`, with its export in
+   `src/web/ui/index.ts` and its example in `src/web/features/app-examples/examples.tsx` (`/design-system`, tab
+   `Eigen onderdelen`); `src/web/ui/kit.ts` is the kit's. A design to adopt: skill `adopt-design`.
 10. **Route** with guard: `src/web/routes/_app/<name>.tsx`; menu item per role in `src/web/lib/nav.ts`;
     `src/web/lib/nav-guard.test.tsx` requires per role that a visible item leads to a route the guard lets through.
 11. **E2E** per AC with axe at 375 and 1280 px: `e2e/<name>.spec.ts` (shape: `e2e/accounts.spec.ts`).
 
 Evidence per PR: `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm test:db` and `pnpm ui:check`, or the CI result on
-the right SHA.
+the right SHA. On ultra also the outcome of the skill `security-review`.
 
 ## Path parameters and error order
 
-In the spec, record for every path parameter (such as `:id`) the allowed shape, the shared zod schema in the contract, the
+In the brief or spec, record for every path parameter (such as `:id`) the allowed shape, the shared zod schema in the contract, the
 error code and the moment of validation. A body schema alone does not cover a path parameter. The shape follows the
 domain: a UUID for a UUID resource, no UUID assumption for a Better Auth ID. A type brand proves no shape validation
 (`brandedId` in `src/core/shared/ids.ts` only checks length), so name the schema that really checks the shape. Check
@@ -103,6 +111,7 @@ Follow the skill `new-integration`: classify the integration on six properties, 
 and a spec with the section "Integration". Building blocks: registry and switch (`pnpm integration:switch`), the outbound
 client with timeout, retries and schema check (`src/core/api/outbound`), secrets in env with `secret()`, and
 `definePartnerRoute` with `rateLimit: 'duur'`. Add a contract test (`describeContract`) per integration.
+Without `write` the client only reads (a `POST` with `onlyReads: true`); `path` is a literal type, `appEnv` that of the process.
 
 ## Files
 
@@ -137,7 +146,7 @@ A periodic job runs in the core runner without changing `src/core`. Define a `Jo
 (`src/core/api/jobs/runner.ts`) with a `name`, a `key` from 100 up (1 to 99 is core) and optionally `intervalSeconds`; add
 it to `appJobs` in `src/api/jobs/index.ts`. `run({ withJob, signal, log })` gets a `tx` as `app_jobs` per batch. That role
 has no table rights, only `execute` on functions of class `job`: read and write through a `security definer` function in a
-new migration, `grant execute … to app_jobs`, and a line with class `job` in `db/tests/functies.sql`. One batch per
+new migration, `grant execute … to app_jobs`, and a row with class `job` in `db/tests/app/functions.psql`. One batch per
 `withJob` call, idempotent; stop starting batches once `signal.aborted` is set (`drainBatches` does that); log only through
 `log`. Mail from an app job does not exist yet: ask the owner. Tests: a unit test of `run` with a fake `withJob` and an
 integration test as `app_jobs` (example: `src/api/jobs/files.ts` with `test/jobs/files-delete-blobs.int.test.ts`).
@@ -150,10 +159,15 @@ in code and in the table `app.roles`, and both must match. Adding, in one PR:
 1. Migration: `select app.register_role('planner', false);`, then `pnpm db:generate`. The name matches
    `^[a-z][a-z0-9_]*$`, at most 32 characters.
 2. `defineRoles({ planner: { beheer: false } })` in `src/shared/roles.ts`, same flag as the migration.
-3. The role on every permission it gets in `src/shared/permissions.ts` (also `me:read` for a web role).
+3. The role on every own permission it gets in `ownPermissions` (`src/shared/permissions.ts`); a kit permission goes
+   through `kitGrants` in the same file, for example `{ auditor: ['design-system:read'] }` (also `me:read` for a web role).
+   One that only `beheer` roles have goes only to a role with `beheer`. Never switch `beheer` on just for that: it opens
+   every admin check in the database.
 4. A line in `src/api/dev/seed-accounts.ts` and in `roleLabels` (`src/web/copy/ui.ts`).
-5. Tests: a test per disallowed role for every permission (`src/shared/permissions.test.ts`); the role in
-   `PERMISSIE_ORACLE` (and `MFA_ROLLEN` for a beheer role) in `test/security/fixtures.ts`; `pnpm test:db`.
+5. Tests: a test per disallowed role for every permission (`src/shared/permissions.test.ts`: own rows in `own`, a kit
+   permission the role has, `app.use` included, in `ownRoles`, and a beheer role in `mfaRoles`); in
+   `test/security/app/oracle.ts` the role in `APP_ORACLE` (own permissions) and in `APP_ROLE_GRANTS` (kit permissions,
+   `app.use` included), and a beheer role in `APP_MFA_ROLES`; `pnpm test:db`.
 
 Removing goes the other way round: first give the holders another role (`app.assign_role`), then remove the role from the
 permissions, seed account, `roleLabels` and `src/shared/roles.ts`, and add a migration with
@@ -166,5 +180,11 @@ A part of the app with its own layout gets its own layout route and shell. Choos
 (`shellContract(MyShell, { props })` from `#core/web/ui/testing.tsx`). The layout route is `src/web/routes/_<name>.tsx`
 with `beforeLoad: guard(…)` and the layout component (shape: `src/web/routes/_app.tsx`); screens are child routes in
 `src/web/routes/_<name>/`. Give the shell its own navigation list in `src/web/lib/nav.ts`, filtered with `visibleNavItems`,
-and an e2e spec with `scanAxe` at 375 and 1280 px (shape: `e2e/shell.spec.ts`). `pnpm check:schillen` guards the shell
-rules.
+and an e2e spec with `scanAxe` at 375 and 1280 px (shape: `e2e/shell.spec.ts`).
+
+## Merge conflicts
+
+For the skill `merge-conflicts`. `git fetch origin main`, `git merge --no-commit origin/main`, solve, `git add <file>…`, then
+`git commit -F <file>`, each alone. Lockfile: `pnpm install`. Schema files: `pnpm db:generate`.
+`src/web/routeTree.gen.ts`: `pnpm exec vite build` (`pnpm build` stops on the markers). The guard asks a yes for the
+merge, `pnpm install` and `pnpm db:generate`: in an unattended run, stop and report it. Any other path the guard refuses is for the owner.

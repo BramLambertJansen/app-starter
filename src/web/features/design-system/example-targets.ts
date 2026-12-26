@@ -1,3 +1,4 @@
+import { appExamples } from '../app-examples/examples.tsx';
 import type { VakId } from './vakken.ts';
 
 // One place per existing kit part, with the tab where it is; the source index keeps determining the inventory.
@@ -161,6 +162,12 @@ const groups: readonly ExampleTarget[] = [
     text: 'De foutpreview gebruikt de globale fouttekstenprovider.',
   },
   {
+    names: ['RefreshError'],
+    id: 'example-refresh-error',
+    vak: 'patronen',
+    text: 'Kies Verversen en laat het mislukken: de inhoud blijft staan, met een melding erboven.',
+  },
+  {
     names: ['NextPageError'],
     id: 'example-next-page',
     vak: 'patronen',
@@ -257,8 +264,12 @@ const groups: readonly ExampleTarget[] = [
   },
 ];
 
+// The kit groups go first, then the examples of the app.
 export function exampleTarget(name: string): ExampleTarget | undefined {
-  return groups.find((group) => group.names.includes(name));
+  const kit = groups.find((group) => group.names.includes(name));
+  if (kit !== undefined) return kit;
+  const own = appExamples.find((example) => example.names.includes(name));
+  return own === undefined ? undefined : { names: own.names, id: own.id, vak: 'eigen', text: own.text };
 }
 
 export function showExample(id: string) {

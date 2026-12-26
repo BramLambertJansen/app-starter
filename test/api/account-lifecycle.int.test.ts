@@ -3,9 +3,11 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { z } from 'zod';
 import { inviteUser } from '../../src/core/api/auth/index.ts';
 import { UserId } from '../../src/core/shared/ids.ts';
-import { accountsListContract } from '../../src/shared/contracts/accounts.ts';
+import { accountContracts } from '../../src/shared/account.ts';
 import { Browser, uniqueEmail } from '../auth/harness.ts';
 import { createAccountTestApp, json, PASSWORD } from './account-harness.ts';
+
+const { accountsListContract } = accountContracts;
 
 const setup = createAccountTestApp();
 afterAll(async () => {
@@ -223,7 +225,7 @@ describe('account-lifecycle/AC-8: mixed last-admin race', () => {
 
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    expect(rejected?.reason).toMatchObject({ code: 'LAST_ADMIN' });
+    expect(rejected?.reason).toMatchObject({ code: 'FORBIDDEN' });
     const usable = await setup.authDb.query<{ id: string }>(
       'select id from "user" where id = any($1) and blocked_at is null and deactivated_at is null',
       [[first.userId, second.userId]],
@@ -250,7 +252,7 @@ describe('account-lifecycle/AC-8: mixed last-admin race', () => {
 
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    expect(rejected?.reason).toMatchObject({ code: 'LAST_ADMIN' });
+    expect(rejected?.reason).toMatchObject({ code: 'FORBIDDEN' });
     const usable = await setup.migrator.query<{ id: string }>(
       `select u.id from better_auth."user" u join public.user_roles r on r.user_id = u.id
        where u.id = any($1) and r.role = 'admin' and u.blocked_at is null and u.deactivated_at is null`,

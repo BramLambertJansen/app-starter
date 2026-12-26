@@ -4,6 +4,8 @@ export const MAX_BODY_BYTES = 100 * 1024;
 // Accounts and sessions (ADR 0041, ADR 0043, spec accountbeheer).
 export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 128;
+// Name of an account (spec accountbeheer): on inviting and on changing the own name.
+export const MAX_NAME_LENGTH = 100;
 // Email address (RFC 5321); also the limit of /change-email in the before hook (spec e-maillengte).
 export const MAX_EMAIL_LENGTH = 254;
 export const INVITATION_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -11,9 +13,23 @@ export const INVITATION_TTL_SECONDS = 7 * 24 * 60 * 60;
 // the token row (Better Auth creates it with INVITATION_TTL_SECONDS) before the mail.
 export const RESET_LINK_TTL_SECONDS = 60 * 60;
 export const SESSION_IDLE_SECONDS = 12 * 60 * 60;
-export const SESSION_REFRESH_SECONDS = 60 * 60;
+export const SESSION_REFRESH_SECONDS = sessionRefreshSeconds(SESSION_IDLE_SECONDS);
 export const SESSION_ABSOLUTE_SECONDS = 7 * 24 * 60 * 60;
 export const SESSION_FRESH_SECONDS = 10 * 60;
+// Automatic sign-out on inactivity (spec idle-sign-out): the shortest idle time an app may pick (the longest is
+// SESSION_IDLE_SECONDS) and how long before the end the warning comes.
+export const SESSION_IDLE_MIN_SECONDS = 300;
+export const SESSION_IDLE_WARNING_SECONDS = 120;
+
+export function isValidSessionIdle(seconds: number): boolean {
+  return Number.isInteger(seconds) && seconds >= SESSION_IDLE_MIN_SECONDS && seconds <= SESSION_IDLE_SECONDS;
+}
+
+// The server extends a session at most once per this time: 1 hour at the default of 12 hours.
+export function sessionRefreshSeconds(idleSeconds: number): number {
+  return Math.floor(idleSeconds / 12);
+}
+
 // Validity of the two links of an email change (spec eigen-account, OV-5): stateless JWTs, so short.
 export const EMAIL_CHANGE_TTL_SECONDS = 60 * 60;
 // How long a used TOTP code stays refused (ADR 0075): Better Auth accepts a code in a window of ±1 step of
@@ -27,6 +43,8 @@ export const MAX_AUDIT_TARGET_ID_LENGTH = 128;
 // Pagination (framework §5): an app may go smaller, never larger than MAX_PAGE_SIZE.
 export const DEFAULT_PAGE_SIZE = 25;
 export const MAX_PAGE_SIZE = 100;
+// Page size of the account list (spec accountbeheer).
+export const ACCOUNTS_PAGE_SIZE = 25;
 // A cursor is never longer (spec lijstpagina, cursor budget, lesson #411): the input refuses a longer one and `encodeCursor`
 // enforces it on emission. Well above any key of the template, far below Node's header limit (16 KiB).
 export const MAX_CURSOR_LENGTH = 4096;
@@ -124,6 +142,20 @@ export interface FileLimits {
 }
 
 const positiveUpTo = (value: number, max: number) => Number.isInteger(value) && value >= 1 && value <= max;
+
+// The names in the limits of an app that are wrong; empty = fine. Wrong is an entry of APP_LIMITS that is no integer from
+// 1 to MAX_PAGE_SIZE or has the name of a kit limit, and an export with the name of a kit limit and another value (a
+// re-export passes). Both arguments are the module (`import * as …`).
+export function invalidAppLimits(
+  kit: Readonly<Record<string, unknown>>,
+  own: Readonly<Record<string, unknown>> & { readonly APP_LIMITS: Readonly<Record<string, number>> },
+): string[] {
+  const entries = Object.entries(own.APP_LIMITS)
+    .filter(([name, value]) => !positiveUpTo(value, MAX_PAGE_SIZE) || Object.hasOwn(kit, name))
+    .map(([name]) => name);
+  const redefined = Object.keys(own).filter((name) => Object.hasOwn(kit, name) && own[name] !== kit[name]);
+  return [...new Set([...entries, ...redefined])];
+}
 
 // The names of the invalid keys (empty = fine): above a hard limit, not a positive integer, pendingTtlSeconds
 // not greater than uploadUrlTtlSeconds, or an empty allowedTypes with a configured adapter.
