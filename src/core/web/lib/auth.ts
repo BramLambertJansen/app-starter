@@ -31,16 +31,31 @@ export function authErrorCode(step: Step, failure: AuthFailure): string {
   if (failure.status >= 500) return serverErrorCode(step, failure);
   // Refused before Better Auth (other origin, ADR 0041): never disguise it as "wachtwoord klopt niet".
   if (failure.code === 'CSRF_REJECTED') return 'CSRF_REJECTED';
-  if (step === 'verifyTotp') return failure.code === 'INVALID_TWO_FACTOR_COOKIE' ? 'UNAUTHENTICATED' : 'INVALID_TOTP';
-  // Recovery code at sign-in (ADR 0113): like TOTP; every other error, ACCOUNT_BLOCKED included, is "klopt niet of al gebruikt".
-  if (step === 'verifyBackupCode')
-    return failure.code === 'INVALID_TWO_FACTOR_COOKIE' ? 'UNAUTHENTICATED' : 'INVALID_BACKUP_CODE';
+  if (step === 'verifyTotp' || step === 'verifyBackupCode') return codeStepCode(step, failure);
   if (step === 'generateBackupCodes') return changePasswordCode(failure);
   if (step === 'setPassword' || step === 'resetPassword') return passwordLinkCode(step, failure);
-  if (step === 'signIn' || step === 'enableTotp') return 'INVALID_CREDENTIALS';
+  if (step === 'signIn') return 'INVALID_CREDENTIALS';
+  if (step === 'enableTotp') return enrolmentCode(failure);
   if (step === 'changePassword') return changePasswordCode(failure);
   if (step === 'changeEmail') return changeEmailCode(failure);
   return 'INTERNAL_ERROR';
+}
+
+// A code at sign-in, TOTP or recovery code (ADR 0113).
+function codeStepCode(step: 'verifyTotp' | 'verifyBackupCode', failure: AuthFailure): string {
+  // Better Auth's own limit on the attempts of one pending sign-in.
+  if (failure.code === 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE') return 'RATE_LIMITED';
+  if (failure.code === 'INVALID_TWO_FACTOR_COOKIE') return 'UNAUTHENTICATED';
+  if (step === 'verifyTotp') return failure.code === 'UNAUTHENTICATED' ? 'UNAUTHENTICATED' : 'INVALID_TOTP';
+  // Not for a recovery code: the server also answers UNAUTHENTICATED when session_version rose, and that stays "klopt
+  // niet of al gebruikt", like ACCOUNT_BLOCKED and every other error (ADR 0113, "Consequences").
+  return 'INVALID_BACKUP_CODE';
+}
+
+// Starting TOTP enrolment follows a password that was just accepted: only Better Auth's own refusal of it is "wrong".
+function enrolmentCode(failure: AuthFailure): string {
+  if (failure.code === 'INVALID_PASSWORD') return 'INVALID_CREDENTIALS';
+  return failure.status === 401 ? 'UNAUTHENTICATED' : 'INTERNAL_ERROR';
 }
 
 // Spec eigen-account: wrong current password, invalid new password, MFA requirement of the before hook, expired session.
@@ -93,6 +108,9 @@ const stepBySoort: Readonly<Record<'uitnodiging' | 'reset', Step>> = {
 
 export type SignInResult = 'totp' | 'signed-in';
 
+// The choice "stay signed in on this device" (spec stay-signed-in): only sent when made.
+const choice = (staySignedIn: boolean | undefined) => (staySignedIn === true ? { staySignedIn } : {});
+
 export function createAuthApi(baseURL: string) {
   // One client per call: it captures `fetch` on creation, and we keep no session state in the client (the app uses only
   // these methods, no hooks). That way a test that stubs fetch per test always sees the current stub.
@@ -100,22 +118,22 @@ export function createAuthApi(baseURL: string) {
 
   return {
     // 'totp': the admin has TOTP and must give the code first (no session yet). 'signed-in': session with strength password.
-    async signIn(email: string, password: string): Promise<SignInResult> {
-      const { data, error } = await getClient().signIn.email({ email, password });
+    async signIn(email: string, password: string, staySignedIn?: boolean): Promise<SignInResult> {
+      const { data, error } = await getClient().signIn.email({ email, password, ...choice(staySignedIn) });
       if (error !== null) fail('signIn', error);
       if ('twoFactorRedirect' in data && data.twoFactorRedirect === true) return 'totp';
       // A new session starts with a new idle time (spec idle-sign-out).
       clearIdleKey();
       return 'signed-in';
     },
-    async verifyTotp(code: string): Promise<void> {
-      const { error } = await getClient().twoFactor.verifyTotp({ code });
+    async verifyTotp(code: string, staySignedIn?: boolean): Promise<void> {
+      const { error } = await getClient().twoFactor.verifyTotp({ code, ...choice(staySignedIn) });
       if (error !== null) fail('verifyTotp', error);
       clearIdleKey();
     },
     // Sign in with a recovery code instead of TOTP (ADR 0113): without trustDevice and disableSession (the server refuses those).
-    async verifyBackupCode(code: string): Promise<void> {
-      const { error } = await getClient().twoFactor.verifyBackupCode({ code });
+    async verifyBackupCode(code: string, staySignedIn?: boolean): Promise<void> {
+      const { error } = await getClient().twoFactor.verifyBackupCode({ code, ...choice(staySignedIn) });
       if (error !== null) fail('verifyBackupCode', error);
       clearIdleKey();
     },

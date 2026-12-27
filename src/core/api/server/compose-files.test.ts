@@ -95,9 +95,9 @@ function harness(appEnv: Env['appEnv']): Fetchable {
   const config = {
     appName: 'Testapp',
     sessionIdleSeconds: 43_200,
+    staySignedIn: false,
     devLogin: { roles, seedAccounts },
     account: { paths: defineAccountPaths({}), mailTexts: {} },
-    loginRequiresMfa: () => () => Promise.resolve(true),
     createServices: () => ({}),
     buildApp: (deps: ServerAppDeps<object>): App => createApp<object>({ ...deps, roles }),
     files: { limits: LIMITS, localDir: dir },
@@ -175,9 +175,9 @@ function composeSpies(withFiles: boolean) {
   const config = {
     appName: 'Testapp',
     sessionIdleSeconds: 43_200,
+    staySignedIn: false,
     devLogin: { roles, seedAccounts },
     account: { paths: defineAccountPaths({}), mailTexts: {} },
-    loginRequiresMfa: () => () => Promise.resolve(true),
     createServices,
     buildApp,
     ...(withFiles ? { files: { limits: LIMITS, localDir: dir } } : {}),

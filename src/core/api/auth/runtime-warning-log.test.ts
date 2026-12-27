@@ -54,6 +54,8 @@ async function withIdleConnection(verify: (emit: (error: Error) => void) => Prom
     secret: 'abcdefghijklmnop0123456789qrstuvwxyz',
     sendInvitation: () => Promise.resolve(),
     paths: defineAccountPaths({}),
+    // This test signs nobody in, so the policy is never asked.
+    loginRequiresMfa: () => Promise.resolve(false),
   });
   try {
     const index = on.mock.calls.findIndex(([event]) => event === 'error');
@@ -76,7 +78,7 @@ function confirmationFixture(sendMail: SendMail) {
       api: { verifyEmail },
       claimOnce: () => Promise.resolve(true),
       endOpenAccess,
-      mailing: createMailing({ origin, sendMail }),
+      mailing: createMailing({ origin, sendMail, paths: defineAccountPaths({}) }),
       $context: Promise.resolve({
         internalAdapter: {
           findUserById: () => Promise.resolve({ email: oldEmail }),

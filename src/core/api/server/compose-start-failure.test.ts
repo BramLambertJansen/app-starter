@@ -45,6 +45,7 @@ function harness() {
     {
       appName: 'Test app',
       sessionIdleSeconds: 43_200,
+      staySignedIn: false,
       devLogin: {
         roles: baseRoles,
         seedAccounts: {
@@ -53,9 +54,8 @@ function harness() {
         },
       },
       account: { paths: defineAccountPaths({}), mailTexts: {} },
-      loginRequiresMfa: () => () => Promise.resolve(false),
       createServices: () => undefined,
-      buildApp: createApp,
+      buildApp: (deps) => createApp({ ...deps, roles: baseRoles }),
       jobs: [{ name: 'app.fixture', key: 100, intervalSeconds: 30, run: runAppJob }],
     },
     env,

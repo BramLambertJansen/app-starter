@@ -52,6 +52,7 @@ function config(sessionIdleSeconds: number): ServerConfig<object, RoleOf<typeof 
   return {
     appName: 'Testapp',
     sessionIdleSeconds,
+    staySignedIn: false,
     devLogin: {
       roles,
       seedAccounts: {
@@ -61,7 +62,6 @@ function config(sessionIdleSeconds: number): ServerConfig<object, RoleOf<typeof 
       },
     },
     account: { paths: defineAccountPaths({}), mailTexts: {} },
-    loginRequiresMfa: () => () => Promise.resolve(false),
     createServices: () => ({}),
     buildApp: (deps) => createApp<object>({ ...deps, roles }),
   };

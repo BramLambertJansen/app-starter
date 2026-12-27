@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { expect, type Browser, type Page } from '@playwright/test';
+import { accountPaths } from '../../src/shared/account.ts';
 import { copy } from '../../src/web/copy/ui.ts';
 import { clientIpHeaders, PASSWORD, freshTotpFor, type TestAccount } from './accounts.ts';
 import { scanAxe } from './axe.ts';
@@ -17,17 +18,23 @@ export async function axeAtBothWidths(page: Page): Promise<void> {
   }
 }
 
-// Sign in via the screen; with a TOTP secret also the code.
+// Waits until the browser is on this path. The screen there can be of the app, so nothing on it is read.
+export async function expectPath(page: Page, path: string): Promise<void> {
+  await expect(page).toHaveURL((url) => url.pathname === path);
+}
+
+// Sign in via the screen; with a TOTP secret also the code. Ends when the browser has left the login path: where it
+// arrives is of the app.
 export async function signIn(page: Page, account: TestAccount, password = PASSWORD): Promise<void> {
-  await page.goto('/login');
-  await page.getByLabel(copy.login.email).fill(account.email);
-  await page.getByLabel(copy.login.passwordLabel).fill(password);
-  await page.getByRole('button', { name: copy.login.submit }).click();
+  await page.goto(accountPaths.login);
+  await page.getByLabel(copy.login.email, { exact: true }).fill(account.email);
+  await page.getByLabel(copy.login.passwordLabel, { exact: true }).fill(password);
+  await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
   if (account.totpSecret !== undefined) {
     await page.getByLabel(copy.totp.code, { exact: true }).fill(freshTotpFor(account.totpSecret));
-    await page.getByRole('button', { name: copy.totp.submit }).click();
+    await page.getByRole('button', { name: copy.totp.submit, exact: true }).click();
   }
-  await expect(page.getByRole('button', { name: 'Profielmenu' })).toBeVisible();
+  await expect(page).not.toHaveURL((url) => url.pathname === accountPaths.login);
 }
 
 // A second device: its own context (own cookies and IP), signed in.
@@ -35,12 +42,6 @@ export async function secondDevice(browser: Browser, account: TestAccount, passw
   const page = await (await browser.newContext({ extraHTTPHeaders: clientIpHeaders() })).newPage();
   await signIn(page, account, password);
   return page;
-}
-
-export async function openAccount(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Profielmenu' }).click();
-  await page.getByRole('menuitem', { name: copy.menu.account }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(copy.account.title);
 }
 
 // ---- Part 2: mails from Mailpit and ageing sessions (runner, ADR 0044) ----
@@ -93,7 +94,9 @@ export async function mailText(email: string, subject: string): Promise<string> 
 
 // The path with search parameters of the link in the mail ("/email-bevestigen?token=…"), for page.goto.
 export async function confirmLink(email: string, subject: string): Promise<string> {
-  const link = /https?:\/\/\S+\/email-bevestigen\?token=\S+/.exec(await mailText(email, subject))?.[0];
+  // A path holds only a-z, 0-9, '-' and '/' (defineAccountPaths), so it needs no escaping in a pattern.
+  const pattern = new RegExp(`https?://\\S+${accountPaths.emailConfirm}\\?token=\\S+`);
+  const link = pattern.exec(await mailText(email, subject))?.[0];
   if (link === undefined) throw new Error(`geen bevestigingslink in "${subject}" aan ${email}`);
   return new URL(link).pathname + new URL(link).search;
 }

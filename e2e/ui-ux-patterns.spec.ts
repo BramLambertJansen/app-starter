@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { accountPaths } from '../src/shared/account.ts';
 import { copy } from '../src/web/copy/ui.ts';
 import { clientIpHeaders, createAccount } from './support/accounts.ts';
 import { collectCspViolations, scanAxe } from './support/axe.ts';
-import { signIn } from './support/eigen-account.ts';
+import { expectPath, signIn } from './support/eigen-account.ts';
 
 for (const width of [375, 1280]) {
   test(`formulier-, ververs- en bulkpatronen op ${String(width)} px`, async ({ page, context }) => {
@@ -77,7 +78,7 @@ for (const width of [375, 1280]) {
       .getByRole('alertdialog', { name: 'Pagina verlaten?' })
       .getByRole('button', { name: 'Wijzigingen verwerpen en verlaten' })
       .click();
-    await expect(page).toHaveURL(/\/accounts$/);
+    await expectPath(page, accountPaths.accounts);
     expect(csp).toStrictEqual([]);
   });
 }
@@ -101,7 +102,7 @@ test('an expired session leaves a form with unsaved changes for the sign-in scre
   await page.evaluate("window.dispatchEvent(new Event('visibilitychange'))");
 
   await expect(page.getByText(copy.login.sessionExpired)).toBeVisible();
-  await expect(page).toHaveURL(/\/login\?/);
+  await expect(page).toHaveURL(new RegExp(`${accountPaths.login}\\?`));
   await expect(name).toHaveCount(0);
   await expect(leave).toHaveCount(0);
 });
