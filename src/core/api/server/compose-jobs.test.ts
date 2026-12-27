@@ -84,6 +84,7 @@ function harness(appJobs?: ServerConfig<Services, RoleOf<typeof roles>>['jobs'],
   const config = {
     appName: 'Testapp',
     sessionIdleSeconds: 43_200,
+    staySignedIn: false,
     devLogin: {
       roles,
       seedAccounts: {
@@ -93,7 +94,6 @@ function harness(appJobs?: ServerConfig<Services, RoleOf<typeof roles>>['jobs'],
       },
     },
     account: { paths: defineAccountPaths({}), mailTexts: {} },
-    loginRequiresMfa: () => () => Promise.resolve(false),
     createServices: (): Services => ({ tag: 'services-of-the-test' }),
     buildApp: (deps): App => {
       extra.onBuildApp?.(deps);

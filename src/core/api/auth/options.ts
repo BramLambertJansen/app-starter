@@ -3,6 +3,7 @@ import { twoFactor } from 'better-auth/plugins/two-factor';
 import type { Pool } from 'pg';
 import type { SendMail } from '../mail/smtp.ts';
 import { createHooks } from './hooks.ts';
+import { captureMailError } from './mail-outcome.ts';
 import { createAccountLifecycle, type AccountLifecycle } from './account-lifecycle.ts';
 import { createMailing, type Mailing } from './mailing.ts';
 import { createClaimOnce } from './one-time-use.ts';
@@ -43,10 +44,12 @@ export interface AuthConfig {
   readonly sendMail?: SendMail | undefined;
   // Name in those mails; without it the host name of the origin (core does not know the name of the app).
   readonly appName?: string | undefined;
-  readonly loginRequiresMfa?: ((userId: string) => Promise<boolean>) | undefined;
+  readonly loginRequiresMfa: (userId: string) => Promise<boolean>;
   // Idle time of a session in seconds (spec idle-sign-out); without it SESSION_IDLE_SECONDS. The cookie follows:
   // Better Auth sets its Max-Age to the same value.
   readonly sessionIdleSeconds?: number;
+  // The switch of "stay signed in on this device" (spec stay-signed-in); without it off.
+  readonly staySignedIn?: boolean;
   // Spec test-password-hashing: only tests pass this (the test module of this folder); without it Better Auth's default
   // scrypt applies.
   readonly passwordHashing?: TestPasswordHashing | undefined;
@@ -151,7 +154,7 @@ const USER_FIELDS = {
 } as const;
 
 // Step 1 goes to the old address, step 2 to the new one (user.email is then the new address); the links point to the
-// SPA.
+// SPA. captureMailError: Better Auth never sees an error of the mail server (mail-outcome.ts).
 function emailChangeOptions(mailing: Mailing | null) {
   if (mailing === null) return { user: { additionalFields: USER_FIELDS } };
   return {
@@ -160,12 +163,13 @@ function emailChangeOptions(mailing: Mailing | null) {
       changeEmail: {
         enabled: true,
         sendChangeEmailConfirmation: ({ user, newEmail, token }: ChangeConfirmation) =>
-          mailing.confirmOld(user, newEmail, token),
+          captureMailError(() => mailing.confirmOld(user, newEmail, token)),
       },
     },
     emailVerification: {
       expiresIn: EMAIL_CHANGE_TTL_SECONDS,
-      sendVerificationEmail: ({ user, token }: { user: MailUser; token: string }) => mailing.verifyNew(user, token),
+      sendVerificationEmail: ({ user, token }: { user: MailUser; token: string }) =>
+        captureMailError(() => mailing.verifyNew(user, token)),
     },
   };
 }
@@ -236,6 +240,15 @@ export function createAuthOptions(config: AuthConfig, database: Pool, guardPool:
           defaultValue: 'password',
           fieldName: 'session_strength',
         },
+        // The mark of a long session (spec stay-signed-in). Better Auth puts the default on every session it makes, so
+        // the mark never carries over by itself.
+        staySignedIn: {
+          type: 'boolean',
+          input: false,
+          required: true,
+          defaultValue: false,
+          fieldName: 'kit_stay_signed_in',
+        },
       },
     },
     // The default window made explicit (spec achtergrondtaken, OV-A4): the cleanup period AUTH_RATE_LIMIT_KEEP_SECONDS
@@ -251,6 +264,7 @@ export function createAuthOptions(config: AuthConfig, database: Pool, guardPool:
       claimOnce: createClaimOnce(database),
       resetOwner: createResetOwner(database),
       endOpenAccess: createEndOpenAccess(database),
+      longSessions: { enabled: config.staySignedIn === true, loginRequiresMfa: config.loginRequiresMfa },
     }),
     databaseHooks: createDatabaseHooks(lifecycle, createInviteeGuard(guardPool)),
     plugins: [twoFactor({ issuer: new URL(config.origin).hostname })],

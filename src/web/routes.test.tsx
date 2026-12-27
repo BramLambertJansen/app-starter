@@ -10,8 +10,8 @@ import { createAppRouter } from '#web/lib/router.ts';
 import { accountPaths } from '#shared/account.ts';
 
 // The app's file routes (routeTree.gen.ts) with the same router as main.tsx; the API is mocked here (the real flows are
-// in e2e/accounts.spec.ts). Spec accountbeheer: AC-1, AC-2, AC-3 (partly), AC-7; spec design-system: AC-1, AC-2, AC-4,
-// AC-8.
+// in e2e/accounts.spec.ts and e2e/start-screens.spec.ts). Spec accountbeheer: AC-1, AC-2, AC-3 (partly), AC-7; spec
+// design-system: AC-1, AC-2, AC-4, AC-8.
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -57,7 +57,7 @@ describe('routes van de app', () => {
     const router = show('/', null);
 
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Inloggen');
-    expect(router.state.location.pathname).toBe('/login');
+    expect(router.state.location.pathname).toBe(accountPaths.login);
     expect(router.state.location.search).toEqual({ redirect: '/' });
     expect(screen.queryByRole('navigation')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Profielmenu/ })).toBeNull();
@@ -65,7 +65,7 @@ describe('routes van de app', () => {
 
   // The kit e2e spec expects the text in force (copy); the literal of this app is pinned here.
   test('the sign-in page after an expired session says so in the text of this app', async () => {
-    show('/login?sessie=verlopen', null);
+    show(`${accountPaths.login}?sessie=verlopen`, null);
 
     expect(await screen.findByText('Je sessie is verlopen. Log opnieuw in.')).toBeDefined();
   });
@@ -127,7 +127,7 @@ describe('routes van de app', () => {
     const router = show('/bestanden', null);
 
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Inloggen');
-    expect(router.state.location.pathname).toBe('/login');
+    expect(router.state.location.pathname).toBe(accountPaths.login);
     expect(router.state.location.search).toEqual({ redirect: '/bestanden' });
     expect(screen.queryByRole('link', { name: 'Bestanden' })).toBeNull();
   });
@@ -136,13 +136,13 @@ describe('routes van de app', () => {
     const router = show('/bestanden', 'mfa-required');
 
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/login');
+      expect(router.state.location.pathname).toBe(accountPaths.login);
     });
     expect(screen.queryByRole('link', { name: 'Bestanden' })).toBeNull();
   });
 
   test('al ingelogd op /login: door naar de start van de rol', async () => {
-    const router = show('/login', admin);
+    const router = show(accountPaths.login, admin);
 
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Dashboard');
     expect(router.state.location.pathname).toBe('/admin');
@@ -167,7 +167,7 @@ describe('/design-system (spec design-system)', () => {
     const router = show('/design-system', null);
 
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/login');
+      expect(router.state.location.pathname).toBe(accountPaths.login);
     });
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Inloggen');
     expect(router.state.location.search).toEqual({ redirect: '/design-system' });
@@ -184,7 +184,7 @@ describe('/design-system (spec design-system)', () => {
     const router = show('/design-system', 'mfa-required');
 
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/login');
+      expect(router.state.location.pathname).toBe(accountPaths.login);
     });
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Inloggen');
   });
@@ -206,7 +206,7 @@ describe('/design-system (spec design-system)', () => {
   });
 
   test('web-kit-correctheid/AC-1: user op /email-bevestigen: de kaart binnen de schil, precies één main', async () => {
-    show('/email-bevestigen?token=abc', user);
+    show(`${accountPaths.emailConfirm}?token=abc`, user);
 
     await screen.findByRole('heading', { level: 1 });
     expect(screen.getAllByRole('button', { name: /^Profielmenu/ })).toHaveLength(1);

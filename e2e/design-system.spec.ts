@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { accountPaths } from '../src/shared/account.ts';
 import { errorTexts } from '../src/web/copy/errors.ts';
 import { copy } from '../src/web/copy/ui.ts';
 import { clientIpHeaders, createAccount } from './support/accounts.ts';
@@ -178,6 +179,9 @@ test('design-system/AC-3: de kop "Design system" staat in de echte AppShell, met
 
 test('design-system/AC-10: de pagina doet geen aanroep naar /api/ buiten /api/me', async ({ page }) => {
   await signInAsAdmin(page);
+  // signIn ends as soon as the login path is left; the start screen behind it still calls the API for its footer. So
+  // first leave that screen, then listen and load this page again: only its own calls count.
+  await openDesignSystem(page);
   const calls: string[] = [];
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
@@ -210,7 +214,7 @@ test('design-system/AC-2: een user ziet "Je hebt geen toegang tot deze pagina." 
 test('design-system/AC-1: anoniem op /design-system gaat naar /login met redirect', async ({ page }) => {
   await page.goto('/design-system');
 
-  await expect(page).toHaveURL(/\/login\?redirect=/);
+  await expect(page).toHaveURL(new RegExp(`${accountPaths.login}\\?redirect=`));
   await expect(page.getByRole('heading', { level: 1, name: copy.login.title })).toBeVisible();
 });
 

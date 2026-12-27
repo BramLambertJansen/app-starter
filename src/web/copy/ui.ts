@@ -22,48 +22,6 @@ export const copy = {
   ...overrideTexts(designSystemTexts, {}),
   // The texts of the account screens; put an own text in the second argument.
   ...overrideTexts(accountTexts, {}),
-  login: {
-    title: 'Inloggen',
-    email: 'E-mailadres',
-    passwordLabel: 'Wachtwoord',
-    visibilityLabel: 'Wachtwoord tonen',
-    submit: 'Inloggen',
-    passwordSet: 'Je wachtwoord is ingesteld. Log in om verder te gaan.',
-    passwordChanged: 'Je wachtwoord is gewijzigd. Log in om verder te gaan.',
-    sessionExpired: 'Je sessie is verlopen. Log opnieuw in.',
-  },
-  totp: {
-    title: 'Verificatiecode',
-    explanation: 'Voer de 6-cijferige code uit je authenticator-app in.',
-    code: 'Code',
-    submit: 'Bevestigen',
-    useBackupCode: 'Gebruik een herstelcode',
-  },
-  // Spec accountbeheer-uitbreiding (ADR 0113): logging in with a recovery code instead of TOTP.
-  backupCode: {
-    title: 'Herstelcode',
-    explanation: 'Voer een van je herstelcodes in.',
-    code: 'Herstelcode',
-    submit: 'Bevestigen',
-    useTotp: 'Gebruik je authenticator-app',
-  },
-  // The codes themselves, shown once: after enrolment and after regenerating on /account.
-  backupCodes: {
-    title: 'Herstelcodes',
-    explanation:
-      'Bewaar deze codes op een veilige plek. Elke code werkt één keer, als je je authenticator-app niet bij de hand hebt. Je ziet ze maar één keer.',
-    saved: 'Ik heb ze bewaard',
-  },
-  totpSetup: {
-    title: 'Tweestapsverificatie instellen',
-    explanation: 'Scan de QR-code met je authenticator-app en voer daarna de code in.',
-    showKey: 'Kan je niet scannen? Toon de sleutel',
-    code: 'Code',
-    submit: 'Activeren',
-    // Accessible name of the QR code and the label of the key.
-    qrLabel: 'QR-code voor je authenticator-app',
-    keyLabel: 'Sleutel',
-  },
   nav: { home: 'Home', dashboard: 'Dashboard', files: 'Bestanden' },
   menu: { account: 'Mijn account', logout: 'Uitloggen' },
   home: { title: 'Home' },
@@ -98,80 +56,6 @@ export const copy = {
       required: 'Kies een bestand.',
       submit: 'Uploaden',
       cancel: 'Annuleren',
-    },
-  },
-  // Spec eigen-account: /account, verbatim from the table "Alle zichtbare tekst".
-  account: {
-    title: 'Mijn account',
-    name: {
-      title: 'Naam',
-      label: 'Naam',
-      submit: 'Naam opslaan',
-      saved: 'Je naam is opgeslagen.',
-    },
-    password: {
-      title: 'Wachtwoord',
-      current: 'Huidig wachtwoord',
-      new: 'Nieuw wachtwoord',
-      repeat: 'Nieuw wachtwoord herhalen',
-      help: 'Minstens 12 tekens. Je wordt op je andere apparaten uitgelogd.',
-      submit: 'Wachtwoord wijzigen',
-      changed: 'Je wachtwoord is gewijzigd. Je andere sessies zijn beëindigd.',
-    },
-    backupCodes: {
-      title: 'Herstelcodes',
-      explanation: 'Nieuwe codes maken maakt de oude ongeldig.',
-      current: 'Wachtwoord',
-      submit: 'Nieuwe herstelcodes maken',
-    },
-    sessions: {
-      title: 'Sessies',
-      device: 'Apparaat',
-      createdAt: 'Ingelogd op',
-      lastActive: 'Laatst actief',
-      current: 'Dit apparaat',
-      revoke: 'Beëindigen',
-      revokeOthers: 'Alle andere sessies beëindigen',
-      unknownDevice: 'Onbekend apparaat',
-      // Heading of the column with "Beëindigen"; for screen readers only.
-      actions: 'Acties',
-      revokeDialog: {
-        title: 'Sessie beëindigen?',
-        description: (device: string) => `Het apparaat ${device} wordt uitgelogd.`,
-        confirm: 'Beëindigen',
-        done: 'De sessie is beëindigd.',
-      },
-      revokeOthersDialog: {
-        title: 'Alle andere sessies beëindigen?',
-        description: 'Je blijft alleen op dit apparaat ingelogd.',
-        confirm: 'Beëindigen',
-        done: 'Je andere sessies zijn beëindigd.',
-      },
-    },
-    email: {
-      title: 'E-mailadres',
-      current: (email: string) => `Huidig e-mailadres: ${email}`,
-      label: 'Nieuw e-mailadres',
-      submit: 'E-mailadres wijzigen',
-      requested: (email: string) =>
-        `We hebben een bevestigingslink gestuurd naar ${email}. Daarna volgt een link naar het nieuwe adres.`,
-      same: 'Dit is al je e-mailadres.',
-    },
-    // Spec privacy, part B (privacy/AC-10): the export of one's own data.
-    export: {
-      title: 'Mijn gegevens',
-      description: 'Download alles wat deze app over jou bewaart, als JSON-bestand.',
-      download: 'Gegevens downloaden',
-      busy: 'Gegevens worden opgehaald…',
-      done: 'Je gegevens zijn gedownload.',
-      filename: (date: string) => `mijn-gegevens-${date}.json`,
-    },
-    confirmEmail: {
-      title: 'E-mailadres bevestigen',
-      submit: 'Bevestigen',
-      oldDone: 'Gelukt. Open nu de link die we naar je nieuwe e-mailadres hebben gestuurd.',
-      newDone: 'Je e-mailadres is gewijzigd.',
-      toAccount: 'Naar Mijn account',
     },
   },
 } as const;
