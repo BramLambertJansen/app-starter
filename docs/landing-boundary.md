@@ -38,6 +38,7 @@ GitHub does not enforce the owner boundary. The hook and the merge script stop m
 
 - `pnpm pr:merge` refuses a PR that touches a path in `.github/CODEOWNERS` or its fixed floor (see "The merge script").
 - The guard hook refuses merges through `gh`, whether by the PR command or the API.
+- It refuses to start `scripts/github-ruleset.mjs`, by its path or as `github:ruleset`, for every role: only the owner changes what `main` demands. Reading the file stays allowed.
 - `CODEOWNERS` stays: it marks the owner paths for the merge script.
 - Landing an owner-path PR: the owner reviews it, then merges it in the GitHub UI (squash).
 
@@ -121,8 +122,8 @@ A red one that says it could not fetch or could not finish proves nothing: run i
 4. `pnpm kit:update template-v<x.y.z> --apply`. An agent asks the owner first, every time.
 5. `git switch kit-update/template-v<x.y.z>`. It changes `.claude/`, which a sandbox refuses: then the owner does it in a terminal of their own. Start a new session after it.
 6. Run the commands under "Make again after the update", from top to bottom, and commit what they change.
-7. Open a PR. When a check is red, the release notes of the starter say what the app has to change: a commit of its own on this branch.
-8. The owner lands it. The update is complete when all required checks are green and it is on `main`.
+7. Open a PR. Its body has your own words first, then the text of `git show refs/kit-update-text/template-v<x.y.z>:pr.md`, with `<owner>/<repo>` filled in. When a check is red, that text and `git show refs/kit-update-text/template-v<x.y.z>:seed-files.diff` say what the kit changed: solve it in a commit of its own on this branch.
+8. The owner does the steps under "Before landing", lands it, and does those under "After landing". The update is complete when all required checks are green and it is on `main`.
 
 The command fetches both releases from the starter repository and runs the script of the new one. It first checks that the release you have is still the same, and that the new one fits its own birth card. It cannot prove who made the new one.
 
@@ -145,7 +146,7 @@ The check runs from `main`. With a broken `.kit/owned.json`, `scripts/kit/check-
 
 1. GitHub, Settings, Rules, Rulesets, `main`: take `check:kit` out of the required checks.
 2. Land the PR that puts the file back as the kit release has it.
-3. In a checkout of that `main`: `node scripts/github-ruleset.mjs <owner>/<repo>`. It writes the whole `.github/ruleset.json` to GitHub, so `check:kit` is required again.
+3. In a checkout of that `main`: `node scripts/github-ruleset.mjs <owner>/<repo>`. It writes the whole `.github/ruleset.json` to GitHub, so `check:kit` is required again. The owner runs it: the guard hook refuses the script to every agent.
 
 In the starter repository itself step 2 is the next release PR, because a repair is made in the kit; only an edited birth card is put back with a PR of its own.
 
