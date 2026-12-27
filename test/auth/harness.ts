@@ -2,13 +2,15 @@ import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import { buildApp } from '../../src/api/app.ts';
 import { createServices } from '../../src/api/services.ts';
-import { createLoginPolicy } from '../../src/api/login-policy.ts';
+import { createLoginPolicy } from '../../src/core/api/account/login-policy.ts';
+import { roles } from '../../src/shared/roles.ts';
 import { createInvitationMail } from '../../src/core/api/account/invitation-mail.ts';
 import { authGateway, createAuth, inviteUser, sendCoreMail, type Auth } from '../../src/core/api/auth/index.ts';
 import { testPasswordHashing } from '../../src/core/api/auth/testing.ts';
 import { createPool, createWithUser } from '../../src/core/api/db/testing.ts';
 import type { FilesConfig } from '../../src/core/api/http/create-app.ts';
 import { createSmtpMailer } from '../../src/core/api/mail/smtp.ts';
+import { RATE_LIMIT_MAX } from '../../src/core/shared/limits.ts';
 import { accountMailTexts, accountPaths } from '../../src/shared/account.ts';
 import { APP_NAME } from '../../src/shared/app.ts';
 
@@ -32,6 +34,12 @@ export interface TestAppOptions {
   readonly files?: FilesConfig;
   // Idle time of a session (spec idle-sign-out); without it the default of createAuth.
   readonly sessionIdleSeconds?: number;
+  // The switch of "stay signed in" (spec stay-signed-in); without it the default of createAuth (off).
+  readonly staySignedIn?: boolean;
+  // Replaces the login policy (spec stay-signed-in, AC-23, AC-25 to AC-27, AC-36).
+  readonly loginRequiresMfa?: (userId: string) => Promise<boolean>;
+  // Mail server of this app (spec eigen-account, AC-33 to AC-36); without it SMTP_URL.
+  readonly smtpUrl?: string;
 }
 
 // Sets lock_timeout as a session parameter in the connection URL (pg passes `options` on in the startup packet).
@@ -43,7 +51,8 @@ export function connectionUrl(url: string, { lockTimeoutMs }: TestAppOptions = {
 }
 
 export function createTestApp(options: TestAppOptions = {}) {
-  const sendMail = createSmtpMailer(required('SMTP_URL'), 'no-reply@template.test', { requireTls: false });
+  const smtpUrl = options.smtpUrl ?? required('SMTP_URL');
+  const sendMail = createSmtpMailer(smtpUrl, 'no-reply@template.test', { requireTls: false });
   const pool = createPool(connectionUrl(required('DATABASE_URL'), options));
   const withUser = createWithUser(pool);
   const auth = createAuth({
@@ -56,10 +65,11 @@ export function createTestApp(options: TestAppOptions = {}) {
     // Spec eigen-account: the general `sendMail` of AuthConfig (the four mails of the email change). As a spread, so that
     // this also compiles before the developer adds the option; after that it is just the option.
     ...{ sendMail },
-    loginRequiresMfa: createLoginPolicy(withUser),
+    loginRequiresMfa: options.loginRequiresMfa ?? createLoginPolicy(roles, withUser),
     // Spec test-password-hashing: cheap scrypt in the int tests; the real cost is covered by test/auth/password-hashing.int.test.ts.
     passwordHashing: testPasswordHashing,
     ...(options.sessionIdleSeconds === undefined ? {} : { sessionIdleSeconds: options.sessionIdleSeconds }),
+    ...(options.staySignedIn === undefined ? {} : { staySignedIn: options.staySignedIn }),
   });
   // ctx.services.files is the FileService of the adapter (spec bestandsopslag), as runServer passes it via createServices
   // (spec create-server, AC-13). Without an adapter the app itself shows a service without an adapter.
@@ -76,6 +86,8 @@ export function createTestApp(options: TestAppOptions = {}) {
       auth: authGateway(auth),
       withUser,
       services,
+      // The maxima of the kit: an app may lower its RATE_LIMITS, and tests make several calls as one user.
+      rateLimits: RATE_LIMIT_MAX,
       ...(options.files === undefined ? {} : { files: options.files }),
     }),
   };

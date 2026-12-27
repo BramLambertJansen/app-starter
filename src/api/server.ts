@@ -1,5 +1,5 @@
 import { runServer } from '#core/api/server.ts';
-import { accountMailTexts, accountPaths } from '#shared/account.ts';
+import { accountMailTexts, accountPaths, STAY_SIGNED_IN } from '#shared/account.ts';
 import { APP_NAME } from '#shared/app.ts';
 import { FILE_LIMITS, IDLE_SIGN_OUT_SECONDS } from '#shared/limits.ts';
 import { roles } from '#shared/roles.ts';
@@ -7,7 +7,6 @@ import { buildApp } from './app.ts';
 import { appEnv } from './env.ts';
 import { appJobs } from './jobs/index.ts';
 import { SEED_ACCOUNTS } from './dev/seed-accounts.ts';
-import { createLoginPolicy } from './login-policy.ts';
 import { createServices } from './services.ts';
 
 // The entry point of the app (spec create-server, ADR 0040): only what belongs to the app. The wiring between the core
@@ -19,10 +18,10 @@ await runServer({
   appName: APP_NAME,
   devLogin: { roles, seedAccounts: SEED_ACCOUNTS },
   account: { paths: accountPaths, mailTexts: accountMailTexts },
-  loginRequiresMfa: createLoginPolicy,
   createServices,
   buildApp,
   sessionIdleSeconds: IDLE_SIGN_OUT_SECONDS,
+  staySignedIn: STAY_SIGNED_IN,
   // Background jobs of the app (src/api/jobs): files.delete-blobs only with an available storage
   // (spec bestandsopslag, part C).
   jobs: ({ files }) => appJobs({ files }),

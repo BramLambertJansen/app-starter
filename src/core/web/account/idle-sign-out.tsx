@@ -2,7 +2,8 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { uiTexts } from '../copy/ui.ts';
-import { createIdleClock, type IdleClock } from '../lib/idle-clock.ts';
+import type { Me } from '../../shared/account/contracts.ts';
+import type { IdleClock } from '../lib/idle-clock.ts';
 import { format } from '../lib/format.ts';
 import { Button } from '../ui/button.tsx';
 import { Dialog } from '../ui/dialog.tsx';
@@ -10,16 +11,18 @@ import { useErrorText } from '../ui/error-texts.tsx';
 import { Notice } from '../ui/notice.tsx';
 import { PageTitle } from '../ui/page-title.tsx';
 import { isLeaving, leaveIfEnded, loadAgainIfLeft, mountIdleExit } from './idle-leave.ts';
+import { createOtherWindow } from './other-window.ts';
 import { useAccount } from './provider.tsx';
 import { sendIdleReport, useWarningSignOut } from './queries.ts';
 import { SignInClientNotLoadedError } from './sign-out.ts';
+import { createDeviceClock } from './stay-clock.ts';
 
 // Signs the user out after the idle time, with a warning before (spec idle-sign-out).
 
 // A single long timer would not do: a sleeping device pauses it.
 const CHECK_MS = 5000;
 const INPUT_EVENTS = ['keydown', 'input', 'pointerdown', 'click', 'wheel'] as const;
-const CHECK_EVENTS = ['visibilitychange', 'focus', 'pageshow', 'storage'] as const;
+const CHECK_EVENTS = ['visibilitychange', 'focus', 'pageshow'] as const;
 
 interface Watched {
   readonly client: QueryClient;
@@ -29,12 +32,19 @@ interface Watched {
 
 // The listeners and the timer of a mounted clock; returns the undo and the check itself.
 function watch({ client, clock, onWarning }: Watched) {
+  const otherWindow = createOtherWindow();
   const check = (backOnline = false) => {
     if (leaveIfEnded(client)) return;
     onWarning(clock.phase() === 'warning' ? clock.endsAt() : null);
-    if (clock.reportDue(backOnline)) void sendIdleReport(client, clock);
+    // A due report and the question of another window are one request.
+    if (!otherWindow.open() && !clock.reportDue(backOnline)) return;
+    void sendIdleReport(client, clock).then(otherWindow.sending());
   };
   const onCheck = () => {
+    check();
+  };
+  const onStorage = (event: StorageEvent) => {
+    otherWindow.heard(event);
     check();
   };
   const onOnline = () => {
@@ -48,12 +58,14 @@ function watch({ client, clock, onWarning }: Watched) {
   };
   for (const name of INPUT_EVENTS) window.addEventListener(name, onInput, { capture: true, passive: true });
   for (const name of CHECK_EVENTS) window.addEventListener(name, onCheck);
+  window.addEventListener('storage', onStorage);
   window.addEventListener('online', onOnline);
   const timer = setInterval(onCheck, CHECK_MS);
   check();
   const stop = () => {
     for (const name of INPUT_EVENTS) window.removeEventListener(name, onInput, { capture: true });
     for (const name of CHECK_EVENTS) window.removeEventListener(name, onCheck);
+    window.removeEventListener('storage', onStorage);
     window.removeEventListener('online', onOnline);
     clearInterval(timer);
   };
@@ -155,6 +167,17 @@ function useLoadAgainWhenRestored(client: QueryClient, onRestored: (leaving: boo
   }, [client, onRestored]);
 }
 
+// Whether this device stays signed in (spec stay-signed-in), from `me` without making a query. While `me` is not there
+// (signing out) the last known value holds, so no idle clock comes back and writes the key.
+function staysSignedIn(client: QueryClient): () => boolean {
+  let known = false;
+  return () => {
+    const me = client.getQueryData<Me>(['me']);
+    if (me !== undefined) known = me.staySignedIn === true;
+    return known;
+  };
+}
+
 function useIdleClock({ idleSeconds, loadPage }: IdleClockSettings) {
   const client = useQueryClient();
   const router = useRouter();
@@ -165,7 +188,7 @@ function useIdleClock({ idleSeconds, loadPage }: IdleClockSettings) {
   useLoadAgainWhenRestored(client, setLeaving);
   useEffect(() => {
     if (leaving) return;
-    const clock = createIdleClock({ idleSeconds });
+    const clock = createDeviceClock({ idleSeconds, stays: staysSignedIn(client) });
     const unmount = mountIdleExit(client, {
       clock,
       signInHref: () => loginHref({ redirect: router.state.location.href, sessie: 'verlopen' }),

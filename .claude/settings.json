@@ -76,6 +76,8 @@
       "Bash(pnpm rm *)",
       "Bash(pnpm uninstall *)",
       "Bash(pnpm un *)",
+      "Bash(pnpm kit:update * --apply*)",
+      "Bash(node scripts/kit/kit-update.mjs * --apply*)",
       "Bash(sed -i *)",
       "Bash(perl -pi *)",
       "Edit(.github/**)",
@@ -100,7 +102,9 @@
       "Bash(gh pr diff *)",
       "Bash(gh pr checks *)",
       "Bash(gh run list *)",
-      "Bash(gh run view *)"
+      "Bash(gh run view *)",
+      "Bash(pnpm issue:leerpunt *)",
+      "Bash(pnpm schema:from-ci)"
     ]
   },
   "sandbox": {
@@ -114,7 +118,9 @@
       "pnpm db:generate *",
       "git commit *",
       "git push origin HEAD",
-      "gh api *"
+      "gh api *",
+      "pnpm issue:leerpunt *",
+      "pnpm schema:from-ci"
     ],
     "filesystem": {
       "denyRead": ["~/.ssh", "~/.aws", "./**/*secret*"],

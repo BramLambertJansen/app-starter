@@ -157,8 +157,12 @@ const LOCAL_CONFIG = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'core.
 );
 const GIT_BUFFER = 512 * 1024 * 1024;
 
-/** The output of one local git call; a failure throws and what git said is dropped. @param {readonly string[]} args @param {string} [input] */
-export function gitBytes(args, input = '') {
+/**
+ * The output of one local git call; a failure throws and what git said is dropped.
+ * @param {readonly string[]} args @param {string | Buffer} [input]
+ * @param {NodeJS.ProcessEnv} [more] variables for this call beside those of every call
+ */
+export function gitBytes(args, input = '', more = {}) {
   const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'));
   return execFileSync('git', [...LOCAL_CONFIG, ...args], {
     env: {
@@ -170,6 +174,9 @@ export function gitBytes(args, input = '') {
       GIT_NO_REPLACE_OBJECTS: '1',
       GIT_GRAFT_FILE: '/dev/null',
       GIT_TERMINAL_PROMPT: '0',
+      // No protocol: in a partial clone git would fetch a missing object with the settings of the app.
+      GIT_ALLOW_PROTOCOL: '',
+      ...more,
     },
     input,
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -235,23 +242,78 @@ export const blobText = (gitDir, oid) => blobs(gitDir, [oid]).join('');
 
 const PATH_LIMIT = 200;
 
+/** A character as `\u{…}`. @param {string} one */
+const codePoint = (one) => `\\u{${(one.codePointAt(0) ?? 0).toString(16)}}`;
+
+/** The runner reads `##[` anywhere in a line. @param {string} text */
+const noCommand = (text) => text.replaceAll('##[', '#\\u{23}[');
+
 /** A path or key from the PR, made safe for a line of the log. @param {string} raw */
 export function shown(raw) {
   const characters = [...raw];
-  const escaped = characters
-    .slice(0, PATH_LIMIT)
-    .join('')
-    .replace(/[^ -~]/gu, (one) => `\\u{${(one.codePointAt(0) ?? 0).toString(16)}}`)
-    // The runner reads `##[` anywhere in a line.
-    .replaceAll('##[', '#\\u{23}[');
+  const escaped = noCommand(
+    characters
+      .slice(0, PATH_LIMIT)
+      .join('')
+      .replace(/[^ -~]/gu, codePoint),
+  );
   return characters.length > PATH_LIMIT ? `${escaped}…` : escaped;
+}
+
+/** A text that may hold more than a path, on one line of the log and never cut (spec kit-script-input). @param {string} text */
+export function oneLine(text) {
+  return noCommand(text.replace(/[\p{Cc}\u2028\u2029]/gu, codePoint));
 }
 
 /**
  * What check:kit prints: the lines for the log, then the same text once as an annotation, which may be shorter.
- * @param {'notice' | 'warning' | 'error'} level @param {readonly string[]} lines @param {readonly string[]} [annotated]
+ * @param {'notice' | 'error'} level @param {readonly string[]} lines @param {readonly string[]} [annotated]
  */
 export function checkText(level, lines, annotated = lines) {
   const message = annotated.join('\n').replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
   return `${lines.join('\n')}\n::${level} title=check%3Akit::${message}\n`;
+}
+
+/**
+ * What is wrong with the entry at the place of a file of the kit, in the words of both checks, or null.
+ * @param {TreeEntry | undefined} wanted @param {TreeEntry | undefined} found
+ * @returns {string | null}
+ */
+export function entryProblem(wanted, found) {
+  if (found === undefined) return 'missing';
+  if (found.mode === '120000') return 'is a symlink';
+  if (found.mode === '160000') return 'is a submodule';
+  if (found.oid !== wanted?.oid) return 'edited';
+  return found.mode === wanted.mode ? null : 'the executable bit changed';
+}
+
+/**
+ * The lines per difference between the tree that a repository must have and the one it has, in the order of their paths,
+ * each path made safe for the log (spec check-kit-starter, "Edge cases").
+ * @param {ReadonlyMap<string, TreeEntry>} wanted the entries of treeEntries() of the assembly
+ * @param {ReadonlyMap<string, TreeEntry>} found those of the result of the PR
+ * @returns {string[]} empty when the two are equal
+ */
+export function treeLines(wanted, found) {
+  return [...new Set([...wanted.keys(), ...found.keys()])].sort().flatMap((file) => {
+    const [want, have] = [wanted.get(file), found.get(file)];
+    if (want?.mode === have?.mode && want?.oid === have?.oid) return [];
+    const problem = want === undefined ? 'is not from the kit' : entryProblem(want, have);
+    return problem === null ? [] : [`${shown(file)}: ${problem}`];
+  });
+}
+
+const ANNOTATED = 20;
+
+/**
+ * The output of a red check. The annotation names only the first differences.
+ * @param {readonly string[]} differences @param {string} tag the kit release compared with
+ * @param {readonly string[]} after the lines below the list
+ */
+export function redText(differences, tag, after) {
+  const head = `check:kit: ${String(differences.length)} differences from kit release ${tag}`;
+  const lines = differences.map((difference) => `- ${difference}`);
+  const more = lines.length - ANNOTATED;
+  const short = more > 0 ? [...lines.slice(0, ANNOTATED), `and ${String(more)} more, see the log`] : lines;
+  return checkText('error', [head, ...lines, ...after], [head, ...short, ...after]);
 }

@@ -3,6 +3,9 @@ import type { AccountPaths } from '../../shared/account/paths.ts';
 import type { KitPermission, PermissionCheck } from '../../shared/can.ts';
 import { createGuard } from '../lib/guard.ts';
 import { invitationSearch } from './invitation/search.ts';
+import { loginSearch } from './login/search.ts';
+import { skipSignIn } from './login/skip-sign-in.ts';
+import { emailConfirmSearch } from './own-account/search.ts';
 import { createSession } from './session.ts';
 import type { AccountRouterContext, AccountTexts, AccountWeb } from './types.ts';
 
@@ -23,6 +26,8 @@ export function createAccountWeb(config: {
   readonly paths: AccountPaths;
   readonly texts: AccountTexts;
   readonly roleLabels: Readonly<Record<string, string>>;
+  // The box "stay signed in" on the sign-in screen (spec stay-signed-in); without it not shown.
+  readonly staySignedIn?: boolean;
 }): AccountWeb {
   const { permissions, contracts, paths, texts, roleLabels } = config;
   if (contracts.roles !== permissions.roles) {
@@ -35,10 +40,14 @@ export function createAccountWeb(config: {
     routes: {
       accounts: { beforeLoad: guard('accounts:read'), validateSearch: contracts.accountsSearch.web },
       invitation: { validateSearch: invitationSearch },
+      account: { beforeLoad: guard('me:update') },
+      emailConfirm: { beforeLoad: guard('me:update'), validateSearch: emailConfirmSearch },
+      login: { beforeLoad: skipSignIn(session), validateSearch: loginSearch },
     },
     texts,
     paths,
     contracts,
+    staySignedIn: config.staySignedIn ?? false,
     roleLabel: (role) => roleLabels[role] ?? role,
   };
 }

@@ -79,9 +79,9 @@ function harness(env: Env) {
     {
       appName: 'Testapp',
       sessionIdleSeconds: 43_200,
+      staySignedIn: false,
       devLogin: { roles, seedAccounts },
       account: { paths: defineAccountPaths({}), mailTexts: {} },
-      loginRequiresMfa: () => () => Promise.resolve(true),
       createServices: () => services,
       buildApp: (deps: ServerAppDeps<Services>): App => {
         received.push(deps);

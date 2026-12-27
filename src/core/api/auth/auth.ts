@@ -1,14 +1,16 @@
 import { betterAuth } from 'better-auth';
 import pg from 'pg';
 import { UserId } from '../../shared/ids.ts';
+import { SESSION_IDLE_SECONDS, sessionRefreshSeconds } from '../../shared/limits.ts';
 import { logUnexpectedError } from '../http/safe-error-log.ts';
+import { MailSendError, runWithMailOutcome } from './mail-outcome.ts';
 import { createMailing } from './mailing.ts';
 import { createPurgeExpired } from './purge.ts';
 import { createEndOpenAccess } from './end-open-access.ts';
 import { createClaimOnce } from './one-time-use.ts';
 import { createRevokeInvitation } from './revoke-invitation.ts';
 import { AUTH_BASE_PATH, type AuthConfig, createAuthOptions, DISABLED_PREFIXES } from './options.ts';
-import { sessionRejection } from './session-policy.ts';
+import { isMarked, sessionRejection } from './session-policy.ts';
 import { stripTokens } from './strip-token.ts';
 
 export interface CreateAuthConfig extends AuthConfig {
@@ -71,7 +73,12 @@ export function createAuth(config: CreateAuthConfig) {
     endOpenAccess: createEndOpenAccess(pool),
     // Cleanup of expired sessions, verifications and rate-limit rows (ADR 0050 point 3); only for the job
     // core.purge_auth.
-    purgeExpired: createPurgeExpired(pool, config.sessionIdleSeconds),
+    purgeExpired: createPurgeExpired(pool, config.sessionIdleSeconds, config.staySignedIn === true),
+    // Spec stay-signed-in: the switch, and the refresh time R for "last active" of a long session.
+    longSessions: {
+      enabled: config.staySignedIn === true,
+      refreshSeconds: sessionRefreshSeconds(config.sessionIdleSeconds ?? SESSION_IDLE_SECONDS),
+    },
   });
 }
 
@@ -87,6 +94,8 @@ export interface SessionInfo {
   // twoFactorEnabled of the user (spec accountbeheer-uitbreiding, AC-27). Optional: a gateway without a second
   // factor (testkit, stubs) leaves it out and that counts as false.
   readonly twoFactorEnabled?: boolean;
+  // The mark of the session (spec stay-signed-in); absent is false.
+  readonly staySignedIn?: boolean;
 }
 
 export interface SessionLookup {
@@ -101,20 +110,38 @@ export interface AuthGateway {
   readonly getSession: (headers: Headers) => Promise<SessionLookup>;
 }
 
+// Only an extension moves updatedAt, so a long session would stand still for days in the list of sessions (spec
+// stay-signed-in, "last active"). A failure does not fail the request.
+async function touchLongSession(auth: Auth, session: { token: string; updatedAt: Date }, now: number): Promise<void> {
+  if (now - session.updatedAt.getTime() <= auth.longSessions.refreshSeconds * 1000) return;
+  const context = await auth.$context;
+  try {
+    await context.internalAdapter.updateSession(session.token, { updatedAt: new Date(now) });
+  } catch (error) {
+    logUnexpectedError({ label: 'auth: writing last activity failed' }, error, console.warn.bind(console));
+  }
+}
+
 export function authGateway(auth: Auth, now: () => number = Date.now): AuthGateway {
   return {
     handler: async (request) => {
       const path = new URL(request.url).pathname.slice(AUTH_BASE_PATH.length);
       if (DISABLED_PREFIXES.some((prefix) => path.startsWith(prefix)))
         return new Response('Not Found', { status: 404 });
-      return stripTokens(await auth.handler(request));
+      // Every path, so no spelling of one falls outside it. A mail that failed replaces the answer by an error
+      // (spec eigen-account); an open endpoint that sends a mail must be allowed to show that failure.
+      const { value, failed } = await runWithMailOutcome(() => auth.handler(request));
+      if (failed) throw new MailSendError();
+      return stripTokens(value);
     },
     getSession: async (headers) => {
       const { headers: responseHeaders, response } = await auth.api.getSession({ headers, returnHeaders: true });
       const setCookie = responseHeaders.getSetCookie();
       if (response === null) return { session: null, setCookie };
       const { session, user } = response;
-      const rejection = sessionRejection(response, now());
+      // longSessions is only read for a session with the mark.
+      const long = isMarked(session) && auth.longSessions.enabled;
+      const rejection = sessionRejection(response, now(), long);
       // Absolute 7 days after login (ADR 0041), also when the session stayed active: revoke and treat as logged out.
       if (rejection === 'expired' || rejection === 'revoked') {
         await (await auth.$context).internalAdapter.deleteSession(session.token).catch(() => undefined);
@@ -127,6 +154,7 @@ export function authGateway(auth: Auth, now: () => number = Date.now): AuthGatew
       }
       const strength = session.sessionStrength;
       if (strength !== 'password' && strength !== 'mfa') return { session: null, setCookie };
+      if (long) await touchLongSession(auth, session, now());
       return {
         session: {
           userId: UserId.parse(user.id),
@@ -135,6 +163,7 @@ export function authGateway(auth: Auth, now: () => number = Date.now): AuthGatew
           name: user.name,
           email: user.email,
           twoFactorEnabled: user.twoFactorEnabled === true,
+          staySignedIn: long,
         },
         setCookie,
       };
