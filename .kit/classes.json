@@ -253,6 +253,7 @@
     "scripts/kit/kit-plan-shared.mjs": "kit",
     "scripts/kit/kit-plan-show.mjs": "kit",
     "scripts/kit/kit-plan.mjs": "kit",
+    "scripts/kit/kit-pr-text.mjs": "kit",
     "scripts/kit/kit-release.mjs": "kit",
     "scripts/kit/kit-update.mjs": "kit",
     "scripts/kit/kooi.mjs": "kit",
