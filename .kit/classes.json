@@ -6,6 +6,7 @@
     ".claude/agents/reviewer.md": "kit",
     ".claude/agents/tester.md": "kit",
     ".claude/hooks/guard.mjs": "kit",
+    ".claude/hooks/lib/shell-exact.mjs": "kit",
     ".claude/repo.md": "kit",
     ".claude/review/README.md": "kit",
     ".claude/review/hollow-tests.md": "kit",

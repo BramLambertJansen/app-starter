@@ -1,23 +1,47 @@
 # Release notes of the kit
 
+## [0.8.0] - 2026-12-28
+
+### Added
+
+- In the template, not in an app: `node scripts/kit/ruleset-controle.mjs` compares the live ruleset `main` and the repo settings of `origin` with what the
+  template wants, read-only; the list is in `docs/app-naslag.md`, "Ruleset and repo settings" (spec
+  `old-app-route-removed`).
+
+### Changed
+
+- The role gate of the kit judges a command that a shell gets as text (`eval`, `bash -c`, a here-string or here-document into a shell, `trap`, `alias`, `-c` of `npx`, `npm exec`, `pnpm` and `mise exec`) as it judges that command itself, also when such texts are nested (spec `docs/template/specs/guard-text-commands.md`). It refuses a text that the shell around it still fills in (`bash <<<"$X"`, `trap "rm $X" EXIT`), a text behind `xargs` or `find -exec`, and more than 32 texts in one command.
+- The guard of an app finds the words, redirects and here-documents of a command with the reader of the kit, in a new file `lib/shell-exact.mjs` next to the guard (spec `docs/template/specs/guard-one-reader.md`). No command gets a looser verdict. A few rare forms are refused from now on, such as a default with quotes in a here-document without quotes around its delimiter (`${X:-"a"}`; write `${X:-a}`). The role gate of the template and the guard of an app now refuse a target of `>&` with quotes that holds more than plain characters, such as `make >&"$LOG"`; write `make >out.txt 2>&1`. When the file is missing or broken, the guard refuses every command and says how to restore it.
+- The Bash sandbox refuses to read `.env` and `.env.<x>` in the folder where the session starts and in every folder below it, not only in that folder itself. `.env.example` is readable in every folder, in an app now also in a folder with `secret` in its name (spec `docs/template/specs/claude-sandbox-werkstraat.md`, AC-15 and AC-16; `.claude/settings.json`).
+- `pnpm new:resource` writes a comment in the migration that points at the migration step in `docs/gouden-pad.md`, not at a removed file. A migration
+  that exists already stays as it is (ticket 25).
+- `pnpm check:language` is a fast gate of the template: it names each changed file that gained Dutch texts against the merge-base and fails a pull request without a `Dutch-kept:` line in the body; the count per directory is now `pnpm check:language --count`. The tests that compared translated files with frozen lists are removed (spec `docs/template/specs/english-part-tests-retired.md`, ADR 0132).
+- `docs/nieuwe-app.md` and `docs/landing-boundary.md` of the starter no longer call the reason why `check:kit` does not start in a public repository a guess: the Actions policy of step 1 worked in a public app (ticket 62).
+
+### When updating
+
+- When the switch to the update branch stops halfway and the guard refuses every command, the owner runs `git restore --staged --worktree .claude/hooks` in a terminal of their own.
+- Start a new session after the update: a session reads its settings at the start.
+- A tracked `.env.<x>` in a subfolder, other than `.env.example`, is hidden in the sandbox, so git shows it as changed there. Give such a file another name.
+
 ## [0.7.0] - 2026-12-27
 
 ### Added
 
-- `pnpm kit:update template-v<x.y.z> --apply` now stores the text for the PR of the update beside the branch, as `refs/kit-update-text/<tag>`: `pr.md` (the part "When updating" of each newer release, what was chosen, and the files of the app that the kit changed) and `seed-files.diff`. The last lines of its output name both. Text from a release or from the app stands in a block and loses its meaning for GitHub. In an app, "Updating the kit" in `docs/landing-boundary.md` says to open the PR with that text (spec `kit-update-text`).
+- `pnpm kit:update template-v<x.y.z> --apply` now stores the text for the PR of the update beside the branch, as `refs/kit-update-text/<tag>`: `pr.md` (the part "When updating" of each newer release, what was chosen, and the files of the app that the kit changed) and `seed-files.diff`. The last lines of its output name `pr.md`, and also `seed-files.diff` when the kit changed a file of the app. Text from a release or from the app stands in a block and loses its meaning for GitHub. In an app, "Updating the kit" in `docs/landing-boundary.md` says to open the PR with that text (spec `kit-update-text`).
 - When a kit release changes `.github/ruleset.json`, the PR text of `pnpm kit:update` says what the owner does before and after landing, with the command. `node scripts/github-ruleset.mjs <owner>/<repo> --without <check> …` takes checks that the update drops out of the live ruleset and leaves the rest. In an app the guard hook now refuses to start that script, for every role: the owner runs it in a terminal of their own (spec `kit-update-text`).
 
 ### Changed
 
 - The role gate of the kit refuses the list of forbidden commands of spec `guard-hard-core` (`docs/template/specs/guard-hard-core.md`): push to `main`, changes to `main` and `origin/main`, skipping hooks, writes into `.git/`, another repository or worktree, and `git -c push.…`.
-- The guard of an app (`starter/hooks/guard.mjs`) refuses the same list.
+- The guard of an app (`starter/hooks/guard.mjs`) refuses the same list. That includes a push of the current branch from a detached `HEAD`, because that can be `main`; and the output file of `git archive`, `git bundle create` and `git format-patch` is judged as a file that is written.
 - The role gate of the kit judges the command that a package launcher starts (`pnpm`, `npx`, `npm exec`, `yarn`, `bunx`, `mise exec`, `coproc`) as it judges that command itself, also when `xargs` or `find -exec` starts the launcher (spec `docs/template/specs/guard-package-launchers.md`). It refuses a segment that launches more than 32 commands.
 - The role gate accepts `git commit` with `--verbose`, `--no-verbose`, `--no-gpg-sign`, `--allow-empty-message`, `--reset-author` or `--no-status` before a message that starts with a dash.
 - In an app the production build is its own required check `build`. It was a step inside `typecheck`, so a failed build had the wrong name (spec `starter-build-check`, `starter/github/workflows/ci.yml`, `starter/github/ruleset.json`).
 
 ### When updating
 
-- Has an own workflow a job named `build`? Give that job another name first: two checks with one name cannot be told apart.
+- Has an own workflow a job named `build`? Give that job another name first: two checks with one name cannot be told apart. Is that job a required check already? Then rename it in the PR of the update itself, and put its new name in `.github/ruleset.json` there too.
 - The update adds the required check `build`. When and how the owner makes it required on GitHub stands in the text of the update PR. The command for it, `node scripts/github-ruleset.mjs <owner>/<repo>`, writes the whole `.github/ruleset.json`: when `check:kit` was taken out of the required checks because it does not start, add only `build` by hand (Settings, Rules, Rulesets, `main`, source GitHub Actions).
 - Once `build` is required on GitHub, a PR from before the update waits for `build` until `main` is merged into it.
 
