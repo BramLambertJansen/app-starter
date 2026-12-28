@@ -120,7 +120,7 @@ A red one that says it could not fetch or could not finish proves nothing: run i
 2. `pnpm kit:update template-v<x.y.z>`, with a tag of the starter repository.
 3. Solve each block on that branch, commit, and run it again. A block that only the kit can solve says so: wait for a newer release.
 4. `pnpm kit:update template-v<x.y.z> --apply`. An agent asks the owner first, every time.
-5. `git switch kit-update/template-v<x.y.z>`. It changes `.claude/`, which a sandbox refuses: then the owner does it in a terminal of their own. Start a new session after it.
+5. `git switch kit-update/template-v<x.y.z>`. It changes `.claude/`, which a sandbox refuses: then the owner does it in a terminal of their own. Start a new session after it. When the switch stopped halfway, the guard can refuse every command because its reader is missing: the owner runs `git restore --staged --worktree .claude/hooks` in that terminal.
 6. Run the commands under "Make again after the update", from top to bottom, and commit what they change.
 7. Open a PR. Its body has your own words first, then the text of `git show refs/kit-update-text/template-v<x.y.z>:pr.md`, with `<owner>/<repo>` filled in. When a check is red, that text and `git show refs/kit-update-text/template-v<x.y.z>:seed-files.diff` say what the kit changed: solve it in a commit of its own on this branch.
 8. The owner does the steps under "Before landing", lands it, and does those under "After landing". The update is complete when all required checks are green and it is on `main`.
@@ -132,9 +132,9 @@ When the update changes a file that the git hooks start, such as `lefthook.yml`,
 ## When check:kit does not start
 
 The run of `kit` ends as `startup_failure` without a job, and the PR waits for a required check that never comes. Seen in the starter repository on 26 December 2026.
-The likely cause, not proven yet: since 2 December 2026 GitHub [blocks workflows on `pull_request_target` by default in public repositories](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/), and `check:kit` is one. It does not do so in private ones.
+The cause: since 2 December 2026 GitHub [blocks workflows on `pull_request_target` by default in public repositories](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/), and `check:kit` is one. It does not do so in private ones.
 
-1. The owner allows it: Settings, Actions, Policies, an active policy for only `.github/workflows/kit.yml` that allows the event `pull_request_target`. Not tried yet. Allow no other workflow: this one runs no code of the PR, has no secrets and may only read.
+1. The owner allows it: Settings, Actions, Policies, an active policy for only `.github/workflows/kit.yml` that allows the event `pull_request_target`. This worked in a public app on 27 December 2026. Allow no other workflow: this one runs no code of the PR, has no secrets and may only read.
    GitHub copies no settings to a new repository, so each public app does this itself.
 2. Push to the PR again. `check:kit` appears among its checks: done.
 3. It still does not appear: open the run on GitHub, read what it says and report it as a kit lesson. Until that is solved, the owner may take `check:kit` out of the required checks (step 1 of "When check:kit is broken on main"). Then only the merge script guards the files of the kit, and nothing sees an own config that hides one of them.

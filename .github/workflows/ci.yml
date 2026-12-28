@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.11
+          version: 2026.12.14
           install_args: node pnpm
       # The cage for destructive commands (scripts/kit/kooi.mjs): bubblewrap, and only /usr/bin/bwrap gets a user namespace
       # (Ubuntu restricts it via AppArmor); the trial turns this job red when the cage does not shield.
@@ -79,7 +79,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.11
+          version: 2026.12.14
           install_args: node pnpm
       - id: pnpm-store
         run: echo "pad=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
@@ -114,7 +114,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.11
+          version: 2026.12.14
           install_args: node pnpm
       - id: pnpm-store
         run: echo "pad=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
@@ -146,7 +146,7 @@ jobs:
           fetch-depth: 0
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.11
+          version: 2026.12.14
           install_args: betterleaks
       - run: |
           if [ "$EVENT" = "pull_request" ]; then
