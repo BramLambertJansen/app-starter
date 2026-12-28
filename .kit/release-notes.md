@@ -1,5 +1,23 @@
 # Release notes of the kit
 
+## [0.8.1] - 2026-12-28
+
+### Added
+
+- An app installs itself in a cloud session of Claude Code: the new `scripts/cloud-setup.sh` fetches mise, the tools,
+  the packages and the git hooks. The README of a new app says how to set up the environment (network access Trusted,
+  `scripts/cloud-omgeving.sh` of the template in the field "Setup script"). An existing app gets the script with
+  `pnpm kit:update`.
+
+### Changed
+
+- The skill `spec`, in the template and the starter, asks that a criterion which refuses something names the whole class or what alone is allowed, and takes the examples of the request as examples. A class that also stops harmless input goes to the owner as a question. When another program reads the same input, a test compares both (lesson #1890).
+
+### Removed
+
+- The template plans its open work in GitHub issues: `docs/roadmap.md`, `docs/roadmap-archief.md` and `pnpm check:roadmap` are gone (ADR 0134).
+  An app from the starter never had them and has nothing to do.
+
 ## [0.8.0] - 2026-12-28
 
 ### Added

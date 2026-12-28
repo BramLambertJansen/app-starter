@@ -217,6 +217,7 @@
     "scripts/bootstrap.sh": "kit",
     "scripts/check-image.sh": "kit",
     "scripts/check-snapshot.sh": "kit",
+    "scripts/cloud-setup.sh": "kit",
     "scripts/db-generate.sh": "kit",
     "scripts/db-introspect.mjs": "kit",
     "scripts/db-migrate.sh": "kit",
