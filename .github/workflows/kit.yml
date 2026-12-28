@@ -37,7 +37,7 @@ jobs:
           [ "$(git rev-parse refs/check-kit/pr)" = "$HEAD_SHA" ] || { echo "::error::the PR has moved on meanwhile; run the check again"; exit 1; }
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.11
+          version: 2026.12.14
           install_args: node
       - name: check:kit
         env:
