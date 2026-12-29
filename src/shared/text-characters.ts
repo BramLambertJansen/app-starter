@@ -9,6 +9,7 @@ export function hasControlCharacter(text: string): boolean {
   return false;
 }
 
+// The one character that Postgres refuses in a text value.
 export function hasNul(text: string): boolean {
-  throw new Error(`not implemented: hasNul (${String(text.length)})`);
+  return text.includes('\u0000');
 }

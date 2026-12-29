@@ -3,7 +3,13 @@ import { pageSchema } from '#core/shared/cursor.ts';
 import { MAX_ID_LENGTH, MAX_TIMESTAMP_LENGTH } from '#core/shared/limits.ts';
 import { defineListSearch } from '#core/shared/list-search.ts';
 import { CustomersId } from '../ids.ts';
-import { CUSTOMERS_PAGE_SIZE } from '../limits.ts';
+import {
+  CUSTOMERS_PAGE_SIZE,
+  MAX_CUSTOMER_NAME_LENGTH,
+  MAX_CUSTOMER_NOTE_LENGTH,
+  MAX_EMAIL_LENGTH,
+} from '../limits.ts';
+import { hasControlCharacter, hasNul } from '../text-characters.ts';
 import { defineContract } from './kit.ts';
 
 // Customers (spec docs/specs/customers.md): list, create, update and delete own customers.
@@ -42,11 +48,38 @@ export const customersListContract = defineContract({
 // the pipe to CustomersId keeps the brand in the type.
 export const customersIdParam = z.uuid().pipe(CustomersId);
 
-// The optional text fields: the handler gets a string or null.
-const optionalText = z.string().transform((text): string | null => text);
+// The same rules as the CHECKs on public.customers; the format of the email address is checked here only.
+// Lengths count UTF-16 units; `.max()` of zod counts code points.
+const atMostUnits = (max: number) => (text: string) => text.length <= max;
+
+const customerName = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(atMostUnits(MAX_CUSTOMER_NAME_LENGTH))
+  .refine((name) => !hasControlCharacter(name));
+
+// '' is the only way to say "empty": the security suite of the kit cannot derive input from a nullable field, so the
+// contract takes a string and turns '' into null here.
+// kit-lesson: to-file
+const emptyToNull = (text: string): string | null => (text === '' ? null : text);
+
+const customerEmail = z
+  .string()
+  .trim()
+  .max(MAX_EMAIL_LENGTH)
+  .refine((email) => email === '' || z.email().safeParse(email).success)
+  .transform(emptyToNull);
+
+const customerNote = z
+  .string()
+  .trim()
+  .refine(atMostUnits(MAX_CUSTOMER_NOTE_LENGTH))
+  .refine((note) => !hasNul(note))
+  .transform(emptyToNull);
 
 export const customersCreateInput = z
-  .object({ name: z.string(), email: optionalText.optional(), note: optionalText.optional() })
+  .object({ name: customerName, email: customerEmail.optional(), note: customerNote.optional() })
   .strict();
 
 export const customersCreateContract = defineContract({
@@ -59,7 +92,7 @@ export const customersCreateContract = defineContract({
 
 // All three fields are required: a forgotten field never clears data.
 export const customersUpdateInput = z
-  .object({ id: customersIdParam, name: z.string(), email: optionalText, note: optionalText })
+  .object({ id: customersIdParam, name: customerName, email: customerEmail, note: customerNote })
   .strict();
 
 export const customersUpdateContract = defineContract({
