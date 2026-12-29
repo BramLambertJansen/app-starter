@@ -2,7 +2,7 @@
 import { bigint, integer, pgSchema, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import type { UserId } from '#core/shared/ids.ts';
-import type { FileId } from '#shared/ids.ts';
+import type { CustomersId, FileId } from '#shared/ids.ts';
 
 export * from '#core/api/db/schema.ts';
 
@@ -17,6 +17,23 @@ export const appFileDeletions = appSchema.table('file_deletions', {
   attempts: integer('attempts')
     .notNull()
     .default(sql`0`),
+});
+
+export const customers = pgTable('customers', {
+  id: uuid('id')
+    .$type<CustomersId>()
+    .primaryKey()
+    .default(sql`gen_random_uuid()`),
+  ownerId: text('owner_id')
+    .$type<UserId>()
+    .notNull()
+    .default(sql`app.current_user_id()`),
+  name: text('name').notNull(),
+  email: text('email'),
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+    .notNull()
+    .default(sql`now()`),
 });
 
 export const files = pgTable('files', {
