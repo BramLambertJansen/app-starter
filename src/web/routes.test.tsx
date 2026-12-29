@@ -141,6 +141,38 @@ describe('routes van de app', () => {
     expect(screen.queryByRole('link', { name: 'Bestanden' })).toBeNull();
   });
 
+  test('customers/AC-52: "Klanten" is the last menu item and links to /klanten with that heading, for user and admin', async () => {
+    for (const me of [user, admin]) {
+      show('/klanten', me);
+
+      expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Klanten');
+      const nav = screen.getAllByRole('navigation', { name: 'Hoofdmenu' })[0];
+      const last = within(nav ?? document.body)
+        .getAllByRole('link')
+        .at(-1);
+      expect([last?.textContent, last?.getAttribute('href')]).toStrictEqual(['Klanten', '/klanten']);
+      cleanup();
+    }
+  });
+
+  test('customers/AC-53: without a session /klanten goes to sign-in with a redirect back to /klanten', async () => {
+    const router = show('/klanten', null);
+
+    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Inloggen');
+    expect(router.state.location.pathname).toBe(accountPaths.login);
+    expect(router.state.location.search).toEqual({ redirect: '/klanten' });
+    expect(screen.queryByRole('link', { name: 'Klanten' })).toBeNull();
+  });
+
+  test('customers/AC-54: an admin without an MFA session on /klanten goes to sign-in', async () => {
+    const router = show('/klanten', 'mfa-required');
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(accountPaths.login);
+    });
+    expect(screen.queryByRole('link', { name: 'Klanten' })).toBeNull();
+  });
+
   test('al ingelogd op /login: door naar de start van de rol', async () => {
     const router = show(accountPaths.login, admin);
 
