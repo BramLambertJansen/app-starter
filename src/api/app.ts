@@ -20,6 +20,12 @@ import {
   filesListRoute,
   startFileRoute,
 } from './routes/files.ts';
+import {
+  customersListRoute,
+  customersCreateRoute,
+  customersUpdateRoute,
+  customersDeleteRoute,
+} from './routes/customers.ts';
 import type { AppServices } from './services.ts';
 
 // Composition root of the app (ADR 0040): routes, role registry, error codes and what server.ts supplies (auth,
@@ -31,6 +37,10 @@ export const routes = [
   filesListRoute,
   downloadFileRoute,
   deleteFileRoute,
+  customersListRoute,
+  customersCreateRoute,
+  customersUpdateRoute,
+  customersDeleteRoute,
 ] as const;
 
 export interface BuildAppConfig {
@@ -53,7 +63,7 @@ export interface BuildAppConfig {
   // without files leave it out. Here only limits and dev route: ctx.services.files comes from services, and runServer
   // puts the same service there via createServices(auth, { files }) (spec create-server, AC-13).
   readonly files?: FilesConfig;
-  // Exporters and erasers (spec privacy). Without: those of the template (`src/api/privacy.ts`, exporter `bestanden`);
+  // Exporters and erasers (spec privacy). Without: those of the app (`privacy` in `src/api/privacy.ts`);
   // tests pass their own list.
   readonly privacy?: PrivacyConfig;
 }

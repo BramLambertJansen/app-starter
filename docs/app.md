@@ -17,7 +17,7 @@ Registry: `src/shared/roles.ts`; permissions per role: `src/shared/permissions.t
 
 ## Terms
 
-None yet.
+- `Klant` (`customer` in code): a contact that a user keeps, visible to that user only.
 
 ## Own commands and pitfalls
 

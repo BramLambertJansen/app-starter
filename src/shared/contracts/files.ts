@@ -3,20 +3,12 @@ import { pageSchema } from '#core/shared/cursor.ts';
 import { MAX_FILENAME_LENGTH, MAX_ID_LENGTH, MAX_TIMESTAMP_LENGTH } from '#core/shared/limits.ts';
 import { defineListSearch } from '#core/shared/list-search.ts';
 import { FILE_LIMITS, MAX_FILE_CONTENT_TYPE_LENGTH } from '../limits.ts';
+import { hasControlCharacter } from '../text-characters.ts';
 import { defineContract } from './kit.ts';
 
 // File storage (spec bestandsopslag, part B): start, complete, list, download and delete own files. The handler checks
 // type and size against FILE_LIMITS (FILE_TYPE_NOT_ALLOWED, FILE_TOO_LARGE), not the contract: here only the shape. The
 // path id is always a uuid: another id gives VALIDATION before prepare and so before the storage (files/AC-31).
-
-// No control characters (C0, DEL and C1); the same rule is a CHECK on public.files.filename.
-function hasControlCharacter(name: string): boolean {
-  for (const char of name) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-  }
-  return false;
-}
 
 export const fileItem = z
   .object({

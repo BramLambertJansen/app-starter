@@ -11,6 +11,9 @@ export const APP_ORACLE = {
   // The files feature (spec bestandsopslag).
   'files:read': ['user', 'admin'],
   'files:write': ['user', 'admin'],
+  // Customers (spec docs/specs/customers.md).
+  'customers:read': ['user', 'admin'],
+  'customers:write': ['user', 'admin'],
 } as const satisfies Readonly<Record<string, readonly Role[]>>;
 
 // Kit permission → own roles that have it, for example { 'app.use': ['auditor'], 'design-system:read': ['auditor'] }.

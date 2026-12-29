@@ -8,8 +8,15 @@ import {
 
 // Limits of the app (ADR 0040); never above a hard limit from core (test in limits.test.ts).
 // Own page sizes and other limits up to MAX_PAGE_SIZE; the limits of the account module are kit limits.
-export const APP_LIMITS = {} as const;
+// customers (pnpm new:resource): fixed page size of the list (review table pattern, B4).
+export const CUSTOMERS_PAGE_SIZE = 25;
+export const APP_LIMITS = { CUSTOMERS_PAGE_SIZE } as const;
 export { MAX_EMAIL_LENGTH, MAX_PAGE_SIZE };
+
+// Customers (spec docs/specs/customers.md): equal to the CHECKs on public.customers. Text lengths, so not in APP_LIMITS,
+// which holds values up to MAX_PAGE_SIZE.
+export const MAX_CUSTOMER_NAME_LENGTH = 200;
+export const MAX_CUSTOMER_NOTE_LENGTH = 2000;
 
 // Idle time after which a user is signed out (spec idle-sign-out): the server and the browser both read it.
 export const IDLE_SIGN_OUT_SECONDS = 12 * 60 * 60;

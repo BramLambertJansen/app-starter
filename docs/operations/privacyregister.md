@@ -10,7 +10,7 @@ not a claim of GDPR compliance.
 - Controller and contact for requests: `<naam, adres, e-mail>`
 - Purpose and legal basis per processing activity: `<doel>` — `<grondslag (art. 6 AVG)>`
 - Categories of data subjects: `<gebruikers, beheerders, …>`
-- Categories of personal data: name, email address, sessions (time and user agent), audit rows, `<eigen gegevens van de app>`
+- Categories of personal data: name, email address, sessions (time and user agent), audit rows, customers of a user (name, email address, note)
 - Processors and subprocessors (hosting, database, mail): `<naam, regio, verwerkersovereenkomst>`
 - Transfer outside the EEA: `<nee / ja, met grondslag>`
 - DPIA needed: `<ja / nee, met reden>`
@@ -47,4 +47,5 @@ An app table gets a row through the generator (`pnpm new:resource`) and a line h
 | `public.files` | `upload_expires_at` | unfinished: until it expires; finished: with the account | app | files |
 | `app.file_deletions` | `queued_at` | until the object is gone | app | purging storage |
 | `app.mail_outbox` | `created_at` | 30 days | app | mail outbox |
+| `public.customers` | — | with the account | app | customers of a user: name, email address and note |
 | `<app-tabel>` | `<kolom>` | `<termijn>` | app | `<reden>` |

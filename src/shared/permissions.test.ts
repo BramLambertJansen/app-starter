@@ -11,6 +11,9 @@ const own: Record<string, readonly string[]> = {
   // Spec bestandsopslag (part B): the own files; user and admin (the admin with MFA, like every admin role).
   'files:read': ['user', 'admin'],
   'files:write': ['user', 'admin'],
+  // Spec customers: the own customers; an admin has no extra rights.
+  'customers:read': ['user', 'admin'],
+  'customers:write': ['user', 'admin'],
 };
 // Kit permission → own roles that have it, `app.use` included, for example { 'app.use': ['planner'] }.
 const ownRoles: Record<string, readonly string[]> = {};

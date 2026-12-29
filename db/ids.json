@@ -1,5 +1,6 @@
 {
   "brands": {
-    "public.files.id": "FileId"
+    "public.files.id": "FileId",
+    "public.customers.id": "CustomersId"
   }
 }

@@ -26,7 +26,7 @@ export const copy = {
   ...overrideTexts(designSystemTexts, {}),
   // The texts of the account screens; put an own text in the second argument.
   ...overrideTexts(accountTexts, {}),
-  nav: { home: 'Home', dashboard: 'Dashboard', files: 'Bestanden' },
+  nav: { home: 'Home', dashboard: 'Dashboard', files: 'Bestanden', customers: 'Klanten' },
   menu: { account: 'Mijn account', logout: 'Uitloggen' },
   home: { title: 'Home' },
   dashboard: { title: 'Dashboard', accounts: 'Accounts', designSystem: 'Design system' },
@@ -60,6 +60,45 @@ export const copy = {
       required: 'Kies een bestand.',
       submit: 'Uploaden',
       cancel: 'Annuleren',
+    },
+  },
+  // Spec customers, "Reuse and UX": all texts verbatim.
+  customers: {
+    title: 'Klanten',
+    add: 'Klant toevoegen',
+    name: 'Naam',
+    email: 'E-mailadres',
+    note: 'Notitie',
+    createdAt: 'Toegevoegd op',
+    // Heading of the column with the row buttons; for screen readers only.
+    actions: 'Acties',
+    empty: 'Je hebt nog geen klanten.',
+    edit: 'Wijzigen',
+    delete: 'Verwijderen',
+    more: 'Meer laden',
+    loadingMore: 'Meer klanten laden…',
+    created: 'Klant toegevoegd.',
+    updated: 'Klant gewijzigd.',
+    deleted: 'Klant verwijderd.',
+    // The save failed after the dialog was closed.
+    saveFailed: (naam: string, fout: string) => `Opslaan van "${naam}" is niet gelukt. ${fout}`,
+    deleteDialog: {
+      title: 'Klant verwijderen?',
+      description: (naam: string) => `"${naam}" wordt definitief verwijderd. Dit kan niet ongedaan worden gemaakt.`,
+    },
+    form: {
+      createTitle: 'Klant toevoegen',
+      editTitle: 'Klant wijzigen',
+      createSubmit: 'Toevoegen',
+      editSubmit: 'Opslaan',
+      cancel: 'Annuleren',
+      // Help text below email address and note.
+      optional: 'Niet verplicht.',
+      nameRequired: 'Vul een naam in.',
+      nameControl: 'Gebruik geen tabs of andere stuurtekens.',
+      emailInvalid: 'Vul een geldig e-mailadres in.',
+      noteInvalid: 'De notitie bevat een teken dat niet kan worden opgeslagen.',
+      tooLong: (max: number) => `Hooguit ${String(max)} tekens.`,
     },
   },
 } as const;
