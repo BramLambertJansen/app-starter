@@ -248,3 +248,25 @@ test.each(DELETE_ENDS)(
     expect(toaster().textContent).toBe('');
   },
 );
+
+// The same delete on the page that stays open.
+async function deleteOnOpenPage(switched: boolean): Promise<void> {
+  const page = await show({ holdDelete: true });
+  const dialog = await openDelete('Jansen Bouw');
+  confirmDelete(dialog);
+  await within(dialog).findByRole('button', { name: 'Bezig…' });
+  if (switched) await page.switchUser();
+  expect(screen.getByRole('heading', { level: 1, name: 'Klanten' })).toBeTruthy();
+  expect(toaster().textContent).toBe('');
+  await page.finishDelete(200);
+}
+
+test('customers/AC-79: no success toast on the open page when another user signed in before the delete ends', async () => {
+  // The same flow without the switch does show the toast.
+  await deleteOnOpenPage(false);
+  expect(toaster().textContent).toContain('Klant verwijderd.');
+  cleanup();
+
+  await deleteOnOpenPage(true);
+  expect(toaster().textContent).toBe('');
+});

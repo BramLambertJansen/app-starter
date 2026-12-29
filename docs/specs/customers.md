@@ -162,6 +162,7 @@ New modules and their final signatures. The first build step makes them as stubs
 - A failed save keeps the dialog open with everything the user typed. Closing the dialog drops the input without a question, as
   the upload dialog does. Closing it while a save runs does not stop the save: the outcome then comes as a toast, and only if the
   same user is still signed in. The same holds for a delete when the user leaves the page while it runs.
+  The success toast of a delete needs the same user on the open page too.
 - All visible text verbatim (`src/web/copy/ui.ts`):
 
 | Key | Text |
@@ -316,7 +317,7 @@ Screen, states with a controlled answer:
 - **customers/AC-75** — When a delete fails with a 500, the error stands in the delete dialog, the row stays, and the error is gone when the dialog opens for another customer. Test: `src/web/features/customers/customers-page.test.tsx`
 - **customers/AC-77** — While a delete runs the confirm button shows `Bezig…` and a second click on it sends no second request. Test: `src/web/features/customers/customers-page.test.tsx`
 - **customers/AC-78** — When the dialog is closed while an edit runs, success gives the toast `Klant gewijzigd.` and failure the toast `Opslaan van "<naam>" is niet gelukt. <fout>`. Test: `src/web/features/customers/customer-dialog.test.tsx`
-- **customers/AC-79** — When the user leaves the page while a delete runs, success gives the toast `Klant verwijderd.` and failure the toast `Verwijderen van "<naam>" is niet gelukt. <fout>`; no toast when another user has signed in before it finishes. Test: `src/web/features/customers/customers-page.test.tsx`
+- **customers/AC-79** — When the user leaves the page while a delete runs, success gives the toast `Klant verwijderd.` and failure the toast `Verwijderen van "<naam>" is niet gelukt. <fout>`; no toast when another user has signed in before it finishes, and on the open page no success toast then either. Test: `src/web/features/customers/customers-page.test.tsx`
 
 ## Edge cases
 
