@@ -58,6 +58,27 @@ describe('permission table (src/shared/permissions.ts)', () => {
   });
 });
 
+// Spec customers (customers/AC-12): customers:read and customers:write are for user and for admin with MFA; without an
+// actor UNAUTHENTICATED and an admin without MFA MFA_REQUIRED.
+describe('customer permissions (customers/AC-12)', () => {
+  test.each(['customers:read', 'customers:write'])(
+    'customers/AC-12: %s: anonymous UNAUTHENTICATED, admin without MFA MFA_REQUIRED, user and admin with MFA ok',
+    (permission) => {
+      const name = permissions.names.find((candidate) => candidate === permission);
+      expect(name, `unknown permission ${permission}`).toBeDefined();
+      if (name === undefined) return;
+
+      expect(check(null, name)).toStrictEqual({ ok: false, code: 'UNAUTHENTICATED' });
+      expect(check({ role: 'admin', sessionStrength: 'password' }, name)).toStrictEqual({
+        ok: false,
+        code: 'MFA_REQUIRED',
+      });
+      expect(check({ role: 'user', sessionStrength: 'password' }, name)).toStrictEqual({ ok: true });
+      expect(check({ role: 'admin', sessionStrength: 'mfa' }, name)).toStrictEqual({ ok: true });
+    },
+  );
+});
+
 // Spec bestandsopslag (files/AC-18): files:read and files:write are for user and admin; without a session
 // UNAUTHENTICATED and an admin without MFA MFA_REQUIRED, also for both file permissions separately (the row per role
 // and strength above covers the rest).

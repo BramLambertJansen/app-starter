@@ -38,7 +38,18 @@ export const APP_ROUTES: Readonly<Record<string, RouteKlasse>> = {
   'GET /files/:id/download': { scope: 'eigenaar', resource: 'files', actie: 'read' },
   'POST /files/:id/complete': { scope: 'eigenaar', resource: 'files', actie: 'update' },
   'DELETE /files/:id': { scope: 'eigenaar', resource: 'files', actie: 'delete' },
+  // Customers (spec docs/specs/customers.md): own customers per user; a foreign id gives NOT_FOUND.
+  'GET /customers': { scope: 'eigenaar', resource: 'customers', actie: 'list' },
+  'POST /customers': { scope: 'eigenaar', resource: 'customers', actie: 'create' },
+  'PATCH /customers/:id': { scope: 'eigenaar', resource: 'customers', actie: 'update' },
+  'DELETE /customers/:id': { scope: 'eigenaar', resource: 'customers', actie: 'delete' },
 };
+
+// Customers: every sample has `name` first (the list searches the name; createTweede holds % and _) and a valid,
+// non-empty email and note.
+const klant = (name: string) => ({ name, email: 'securitytest@template.test', note: 'securitytest note' });
+// A fixed UUID for the path of PATCH; no row has it.
+const KLANT_ID = '6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b';
 
 export const APP_RESOURCES: Readonly<Record<string, ResourceRegel>> = {
   files: {
@@ -64,10 +75,23 @@ export const APP_RESOURCES: Readonly<Record<string, ResourceRegel>> = {
     lijst: 'GET /files',
     afronden: bestandAfronden,
   },
+  customers: {
+    tabel: 'public.customers',
+    rol: 'user',
+    sample: {
+      create: klant('securitytest-a'),
+      createTweede: klant('securitytest-b%_'),
+      spoof: klant('securitytest-spoof'),
+      update: klant('securitytest-changed'),
+    },
+    lijst: 'GET /customers',
+  },
 };
 
 // A sample input that cannot be derived from the zod schema, per own route ('METHODE /pad').
 // POST /files: sizeBytes is a positive integer; the derivation from the schema can make 0 of it.
 export const APP_SAMPLES: Readonly<Record<string, RouteSample>> = {
   'POST /files': { params: {}, invoer: bestand('securitytest.pdf') },
+  // PATCH /customers/:id: the three fields are mandatory and the derived email is not a valid address.
+  'PATCH /customers/:id': { params: { id: KLANT_ID }, invoer: klant('securitytest') },
 };
