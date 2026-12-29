@@ -77,7 +77,7 @@ The paths are under `/api`. No new error code. Rate limit: the default category 
 
 - The conversion of `''` to `null` lives in the contract, as a transform on the string. The handler gets `string | null`
   (POST also `undefined`, stored as `null`). It works around the kit's security suite (OV-3), so the comment
-  `kit-lesson: to-file` stands above it.
+  `kit-lesson: #1929` stands above it.
 - JSON `null` for `email` or `note` is `VALIDATION`; `''` is the only way to say "empty". Reason: OV-3.
 - An omitted field on PATCH is `VALIDATION`, so a forgotten field never clears data.
 
@@ -88,7 +88,7 @@ are `string | null` and `createdAt` is ISO 8601 with microseconds. POST gives `{
 `cursorKeys: { nieuwste: [MAX_TIMESTAMP_LENGTH, MAX_ID_LENGTH] }` and `pageSize: CUSTOMERS_PAGE_SIZE`. `limit` runs from 1 to
 25. `q` searches the name through `containsPattern`. A `q` with a NUL is `VALIDATION`, thrown in the handler before the query:
 the kit's `q` accepts a NUL (`src/core/shared/list-search.ts:75`), Postgres refuses it, and that error is not translated
-(`src/core/api/errors.ts:91`), so it would be a 500. That check carries `kit-lesson: to-file`.
+(`src/core/api/errors.ts:91`), so it would be a 500. That check carries `kit-lesson: #1930`.
 
 **Cursor**: decoded in the handler with `decodeListCursor`. The schema for its timestamp is `z.iso.datetime({ offset: true })`
 that also refuses year 0000, an offset hour above 15 (either sign) and a text longer than `MAX_TIMESTAMP_LENGTH` (zod accepts
@@ -423,7 +423,7 @@ None open. Decided from the assignment and the files feature:
 - **OV-3 ✅ decided** — `''` means empty and JSON `null` is refused. The kit's security suite derives invalid input from the
   contract and stops on a nullable field (`test/security/fixtures.ts:209`, `:245` and `:289`), without a way for an app to
   declare it. A string with a transform passes it, and a form sends a string anyway. The transform is a workaround for the kit
-  and carries `kit-lesson: to-file`.
+  and carries `kit-lesson: #1929`.
 - **OV-4 ✅ decided** — On edit all three fields are required, so an omitted field cannot clear data. The last write wins: one
   user edits their own rows, and the assignment asks for no conflict warning.
 - **OV-5 ✅ decided** — A name refuses every control character, as a file name does. This also stops a harmless tab from a

@@ -61,7 +61,7 @@ const customerName = z
 
 // '' is the only way to say "empty": the security suite of the kit cannot derive input from a nullable field, so the
 // contract takes a string and turns '' into null here.
-// kit-lesson: to-file
+// kit-lesson: #1929
 const emptyToNull = (text: string): string | null => (text === '' ? null : text);
 
 const customerEmail = z

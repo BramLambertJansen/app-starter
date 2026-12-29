@@ -28,7 +28,7 @@ const cursorTimestamp = z.iso
 // Own customers, newest first; `q` searches the name only.
 export const customersListRoute = defineRoute(customersListContract, async ({ input, actor, tx }) => {
   // The `q` of the kit accepts a NUL, Postgres refuses it and that error would come out as a 500.
-  // kit-lesson: to-file
+  // kit-lesson: #1930
   if (input.q !== undefined && hasNul(input.q)) throw new AppError('VALIDATION');
   const from = decodeListCursor(customersSearch, input, [cursorTimestamp, z.uuid()]);
   const rows = await tx
