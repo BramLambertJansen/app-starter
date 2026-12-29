@@ -141,8 +141,13 @@ test.each(['create', 'edit'] as const)(
     const dialog = await startSave(mode);
     await server.finish(500);
 
-    const alert = await within(dialog).findByRole('alert');
-    expect(alert.textContent).toBe(errorTexts.INTERNAL_ERROR);
+    // findByText throws on a second match. The error reference adds an empty alert, so only alerts with a text count.
+    const alert = await within(dialog).findByText(errorTexts.INTERNAL_ERROR);
+    const spoken = within(dialog)
+      .getAllByRole('alert')
+      .filter((element) => element.textContent !== '');
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0]).toBe(alert);
     await waitFor(() => {
       expect(document.activeElement).toBe(alert);
     });

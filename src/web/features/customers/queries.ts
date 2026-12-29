@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { z } from 'zod';
 import type { customersCreateInput, customersUpdateInput } from '#shared/contracts/customers.ts';
 import { api } from '#web/lib/api.ts';
@@ -20,20 +20,24 @@ export function useCustomers() {
   });
 }
 
-export function useCreateCustomers() {
+// After every write, also a failed one, the actual list (the first try may have worked, or the customer is gone). The
+// mutation waits for it, so a dialog closes on an updated list.
+function useListMutation<Input, Output>(mutationFn: (input: Input) => Promise<Output>) {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: z.input<typeof customersCreateInput>) => api.call('POST /customers', input),
+    mutationFn,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: customersKeys.all }),
   });
+}
+
+export function useCreateCustomers() {
+  return useListMutation((input: z.input<typeof customersCreateInput>) => api.call('POST /customers', input));
 }
 
 export function useUpdateCustomers() {
-  return useMutation({
-    mutationFn: (input: z.input<typeof customersUpdateInput>) => api.call('PATCH /customers/:id', input),
-  });
+  return useListMutation((input: z.input<typeof customersUpdateInput>) => api.call('PATCH /customers/:id', input));
 }
 
 export function useDeleteCustomers() {
-  return useMutation({
-    mutationFn: (id: string) => api.call('DELETE /customers/:id', { id }),
-  });
+  return useListMutation((id: string) => api.call('DELETE /customers/:id', { id }));
 }

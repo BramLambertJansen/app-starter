@@ -208,76 +208,76 @@ New modules and their final signatures. The first build step makes them as stubs
 
 Database:
 
-- **customers/AC-1** — Given the migrated database, `public.customers` has exactly the columns, types, primary key, cascade foreign key and index from "Data changes", with RLS enabled and forced and owner `app_migrator`. Test: `db/tests/customers.sql` (new)
-- **customers/AC-2** — `customers_select_own`: A sees only rows of A, B sees none of them, and without an actor there are no rows. Test: `db/tests/customers.sql` (new)
-- **customers/AC-3** — `customers_insert_own`: a user inserts an own row; an insert that names `owner_id` (own or foreign), `id` or `created_at` fails with 42501. Test: `db/tests/customers.sql` (new)
-- **customers/AC-4** — `customers_update_own`: a user changes `name`, `email` and `note` of an own row; B changes 0 rows of A; changing `owner_id`, `id` or `created_at` fails with 42501. Test: `db/tests/customers.sql` (new)
-- **customers/AC-5** — `customers_delete_own`: a user deletes an own row and B deletes 0 rows of A. Test: `db/tests/customers.sql` (new)
-- **customers/AC-6** — `app_authenticated` has exactly the grants from "Data changes"; `api_user`, `auth_service`, `app_jobs` and `app_definer` have none; exactly the four policies exist. Test: `db/tests/customers.sql` (new)
-- **customers/AC-7** — The CHECKs refuse with 23514 an empty name, a name of 201, a name with a tab, line break, DEL or C1 character, an empty email, an email of 255, an empty note and a note of 2001 characters; they accept 1 and 200, 254, 2000, a note with line breaks and tabs, and null for email and note. Test: `db/tests/customers.sql` (new)
-- **customers/AC-8** — When a row leaves `better_auth."user"`, all customers of that user go with it and those of another stay. Test: `db/tests/customers.sql` (new)
-- **customers/AC-9** — `app.retention` holds one row for `public.customers`: no time column, no period, purger `app`. Test: `db/tests/customers.sql` (new)
-- **customers/AC-10** — The CHECK values equal `MAX_CUSTOMER_NAME_LENGTH`, `MAX_EMAIL_LENGTH` and `MAX_CUSTOMER_NOTE_LENGTH`. Test: `test/datapad/customers-limits.int.test.ts` (new)
-- **customers/AC-11** — For generated text (each code point U+0000 to U+00A0, U+2028, a lone surrogate, an emoji) `hasNul` is true exactly when Postgres refuses the value as `text`, and every name and note that the contract accepts is accepted by the table. Test: `test/datapad/customers-limits.int.test.ts` (new)
+- **customers/AC-1** — Given the migrated database, `public.customers` has exactly the columns, types, primary key, cascade foreign key and index from "Data changes", with RLS enabled and forced and owner `app_migrator`. Test: `db/tests/customers.sql`
+- **customers/AC-2** — `customers_select_own`: A sees only rows of A, B sees none of them, and without an actor there are no rows. Test: `db/tests/customers.sql`
+- **customers/AC-3** — `customers_insert_own`: a user inserts an own row; an insert that names `owner_id` (own or foreign), `id` or `created_at` fails with 42501. Test: `db/tests/customers.sql`
+- **customers/AC-4** — `customers_update_own`: a user changes `name`, `email` and `note` of an own row; B changes 0 rows of A; changing `owner_id`, `id` or `created_at` fails with 42501. Test: `db/tests/customers.sql`
+- **customers/AC-5** — `customers_delete_own`: a user deletes an own row and B deletes 0 rows of A. Test: `db/tests/customers.sql`
+- **customers/AC-6** — `app_authenticated` has exactly the grants from "Data changes"; `api_user`, `auth_service`, `app_jobs` and `app_definer` have none; exactly the four policies exist. Test: `db/tests/customers.sql`
+- **customers/AC-7** — The CHECKs refuse with 23514 an empty name, a name of 201, a name with a tab, line break, DEL or C1 character, an empty email, an email of 255, an empty note and a note of 2001 characters; they accept 1 and 200, 254, 2000, a note with line breaks and tabs, and null for email and note. Test: `db/tests/customers.sql`
+- **customers/AC-8** — When a row leaves `better_auth."user"`, all customers of that user go with it and those of another stay. Test: `db/tests/customers.sql`
+- **customers/AC-9** — `app.retention` holds one row for `public.customers`: no time column, no period, purger `app`. Test: `db/tests/customers.sql`
+- **customers/AC-10** — The CHECK values equal `MAX_CUSTOMER_NAME_LENGTH`, `MAX_EMAIL_LENGTH` and `MAX_CUSTOMER_NOTE_LENGTH`. Test: `test/datapad/customers-limits.int.test.ts`
+- **customers/AC-11** — For generated text (each code point U+0000 to U+00A0, U+2028, a lone surrogate, an emoji) `hasNul` is true exactly when Postgres refuses the value as `text`, and every name and note that the contract accepts is accepted by the table. Test: `test/datapad/customers-limits.int.test.ts`
 
 Permissions:
 
 - **customers/AC-12** — `customers:read` and `customers:write` are for `user` and for `admin` with MFA; an admin without MFA gets `MFA_REQUIRED` and no actor gets `UNAUTHENTICATED`. Test: `src/shared/permissions.test.ts`
-- **customers/AC-13** — Without a session each of the four routes gives 401 `UNAUTHENTICATED`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-14** — An account without a role gets 403 `FORBIDDEN` on each of the four routes. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-15** — An admin without MFA gets 403 `MFA_REQUIRED` on each of the four routes, and nothing is stored or changed. Test: `test/api/customers.int.test.ts` (new)
+- **customers/AC-13** — Without a session each of the four routes gives 401 `UNAUTHENTICATED`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-14** — An account without a role gets 403 `FORBIDDEN` on each of the four routes. Test: `test/api/customers.int.test.ts`
+- **customers/AC-15** — An admin without MFA gets 403 `MFA_REQUIRED` on each of the four routes, and nothing is stored or changed. Test: `test/api/customers.int.test.ts`
 
 API, create and input:
 
-- **customers/AC-16** — Given valid input, POST gives 200 with exactly `{ id }` and the list then holds the customer with name, email, note and `createdAt`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-17** — An `email` or `note` that is omitted, `''` or only spaces is stored and returned as `null`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-18** — Spaces around name, email and note are removed before the limits are checked and before storing. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-19** — A name that is missing, empty, only spaces or 201 characters gives `VALIDATION`; 1 and 200 characters succeed. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-20** — A name with any control character (C0 including NUL, tab and line break; DEL; C1) between other characters gives `VALIDATION`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-21** — An email that is no valid address, or a valid one of 255 characters, gives `VALIDATION`; a valid one of 254 succeeds. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-22** — A note of 2001 characters gives `VALIDATION`; one of 2000 with line breaks and tabs succeeds and comes back unchanged. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-23** — A note with a NUL gives `VALIDATION`, not 500, on POST and on PATCH. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-24** — A name of 100 emoji (200 UTF-16 units) succeeds and one of 101 gives `VALIDATION`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-25** — An unknown field (such as `ownerId` or `createdAt`), a wrong type, or `null` for `email` or `note` gives `VALIDATION`, and nothing is stored. Test: `test/api/customers.int.test.ts` (new)
+- **customers/AC-16** — Given valid input, POST gives 200 with exactly `{ id }` and the list then holds the customer with name, email, note and `createdAt`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-17** — An `email` or `note` that is omitted, `''` or only spaces is stored and returned as `null`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-18** — Spaces around name, email and note are removed before the limits are checked and before storing. Test: `test/api/customers.int.test.ts`
+- **customers/AC-19** — A name that is missing, empty, only spaces or 201 characters gives `VALIDATION`; 1 and 200 characters succeed. Test: `test/api/customers.int.test.ts`
+- **customers/AC-20** — A name with any control character (C0 including NUL, tab and line break; DEL; C1) between other characters gives `VALIDATION`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-21** — An email that is no valid address, or a valid one of 255 characters, gives `VALIDATION`; a valid one of 254 succeeds. Test: `test/api/customers.int.test.ts`
+- **customers/AC-22** — A note of 2001 characters gives `VALIDATION`; one of 2000 with line breaks and tabs succeeds and comes back unchanged. Test: `test/api/customers.int.test.ts`
+- **customers/AC-23** — A note with a NUL gives `VALIDATION`, not 500, on POST and on PATCH. Test: `test/api/customers.int.test.ts`
+- **customers/AC-24** — A name of 100 emoji (200 UTF-16 units) succeeds and one of 101 gives `VALIDATION`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-25** — An unknown field (such as `ownerId` or `createdAt`), a wrong type, or `null` for `email` or `note` gives `VALIDATION`, and nothing is stored. Test: `test/api/customers.int.test.ts`
 
 API, edit and delete:
 
-- **customers/AC-26** — PATCH on an own customer gives 200 `null`, stores the three fields, and leaves `id`, `createdAt` and the place in the list unchanged. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-27** — PATCH with `''` for `email` and `note` sets both to `null`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-28** — PATCH without `name`, without `email` or without `note` gives `VALIDATION` and changes nothing. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-29** — DELETE on an own customer gives 200 `null` and it is gone from the list; a second DELETE and a PATCH then give 404 `NOT_FOUND`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-30** — For PATCH and DELETE an id of `abc`, `..%2F..%2Fx`, `%00` or a UUID with an extra character gives `VALIDATION`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-31** — PATCH and DELETE by B on a customer of A give 404 `NOT_FOUND`, the same as for an unknown id, and the row of A is unchanged. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-32** — An admin with MFA gets that same `NOT_FOUND` on a customer of a user, does not see it in the list, and can manage own customers. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-33** — Two equal POSTs at the same time give two customers with different ids. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-34** — Two different PATCHes at the same time both give 200, and the row then holds all three fields of one of them, never a mix. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-35** — Of two DELETEs of one customer at the same time one gives 200 and the other `NOT_FOUND`. Test: `test/api/customers.int.test.ts` (new)
+- **customers/AC-26** — PATCH on an own customer gives 200 `null`, stores the three fields, and leaves `id`, `createdAt` and the place in the list unchanged. Test: `test/api/customers.int.test.ts`
+- **customers/AC-27** — PATCH with `''` for `email` and `note` sets both to `null`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-28** — PATCH without `name`, without `email` or without `note` gives `VALIDATION` and changes nothing. Test: `test/api/customers.int.test.ts`
+- **customers/AC-29** — DELETE on an own customer gives 200 `null` and it is gone from the list; a second DELETE and a PATCH then give 404 `NOT_FOUND`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-30** — For PATCH and DELETE an id of `abc`, `..%2F..%2Fx`, `%00` or a UUID with an extra character gives `VALIDATION`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-31** — PATCH and DELETE by B on a customer of A give 404 `NOT_FOUND`, the same as for an unknown id, and the row of A is unchanged. Test: `test/api/customers.int.test.ts`
+- **customers/AC-32** — An admin with MFA gets that same `NOT_FOUND` on a customer of a user, does not see it in the list, and can manage own customers. Test: `test/api/customers.int.test.ts`
+- **customers/AC-33** — Two equal POSTs at the same time give two customers with different ids. Test: `test/api/customers.int.test.ts`
+- **customers/AC-34** — Two different PATCHes at the same time both give 200, and the row then holds all three fields of one of them, never a mix. Test: `test/api/customers.int.test.ts`
+- **customers/AC-35** — Of two DELETEs of one customer at the same time one gives 200 and the other `NOT_FOUND`. Test: `test/api/customers.int.test.ts`
 
 API, list:
 
-- **customers/AC-36** — The list of A holds only customers of A, newest first. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-37** — Following `nextCursor` with a small `limit` gives every customer once, in order, and `null` at the end. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-38** — AC-37 also holds for customers with an equal `created_at`: the order is then `id` descending. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-39** — A cursor that is no cursor, has another sort, holds something else than a timestamp and a UUID, or holds a timestamp with year 0000 or with an offset hour above 15 (`+16:00`, `-16:00`) gives `VALIDATION`, not 500; an offset of `+15:59` succeeds. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-40** — `limit` 0 and 26, an unknown `sort` and an unknown query field give `VALIDATION`; without `limit` a page has 25 items. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-41** — `q` finds a part of the name regardless of case, in own customers only, and does not search email or note. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-42** — `%`, `_` and `\` in `q` match only those characters themselves. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-43** — `q` with a NUL (`%00`) gives `VALIDATION`, not 500. Test: `test/api/customers.int.test.ts` (new)
+- **customers/AC-36** — The list of A holds only customers of A, newest first. Test: `test/api/customers.int.test.ts`
+- **customers/AC-37** — Following `nextCursor` with a small `limit` gives every customer once, in order, and `null` at the end. Test: `test/api/customers.int.test.ts`
+- **customers/AC-38** — AC-37 also holds for customers with an equal `created_at`: the order is then `id` descending. Test: `test/api/customers.int.test.ts`
+- **customers/AC-39** — A cursor that is no cursor, has another sort, holds something else than a timestamp and a UUID, or holds a timestamp with year 0000 or with an offset hour above 15 (`+16:00`, `-16:00`) gives `VALIDATION`, not 500; an offset of `+15:59` succeeds. Test: `test/api/customers.int.test.ts`
+- **customers/AC-40** — `limit` 0 and 26, an unknown `sort` and an unknown query field give `VALIDATION`; without `limit` a page has 25 items. Test: `test/api/customers.int.test.ts`
+- **customers/AC-41** — `q` finds a part of the name regardless of case, in own customers only, and does not search email or note. Test: `test/api/customers.int.test.ts`
+- **customers/AC-42** — `%`, `_` and `\` in `q` match only those characters themselves. Test: `test/api/customers.int.test.ts`
+- **customers/AC-43** — `q` with a NUL (`%00`) gives `VALIDATION`, not 500. Test: `test/api/customers.int.test.ts`
 
 API, combined errors:
 
-- **customers/AC-44** — No session and an invalid id: `UNAUTHENTICATED`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-45** — Rate limit exceeded and an invalid id: `RATE_LIMITED`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-46** — An invalid id or body from an account without a role, and from an admin without MFA: `VALIDATION`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-47** — Valid input with an unknown id from an admin without MFA: `MFA_REQUIRED`, not `NOT_FOUND`. Test: `test/api/customers.int.test.ts` (new)
-- **customers/AC-76** — An account without a role that lists with a NUL in `q`: `FORBIDDEN`, not `VALIDATION`. Test: `test/api/customers.int.test.ts` (new)
+- **customers/AC-44** — No session and an invalid id: `UNAUTHENTICATED`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-45** — Rate limit exceeded and an invalid id: `RATE_LIMITED`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-46** — An invalid id or body from an account without a role, and from an admin without MFA: `VALIDATION`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-47** — Valid input with an unknown id from an admin without MFA: `MFA_REQUIRED`, not `NOT_FOUND`. Test: `test/api/customers.int.test.ts`
+- **customers/AC-76** — An account without a role that lists with a NUL in `q`: `FORBIDDEN`, not `VALIDATION`. Test: `test/api/customers.int.test.ts`
 
 Own data:
 
-- **customers/AC-48** — `GET /api/me/export` holds under `app.klanten` each own customer as exactly `{ naam, email, notitie, aangemaakt }`, oldest first, with `null` for an empty email or note. Test: `test/api/customers-privacy.int.test.ts` (new)
-- **customers/AC-49** — Without customers `app.klanten` is an empty list. Test: `test/api/customers-privacy.int.test.ts` (new)
-- **customers/AC-50** — With two users, the export of A holds no customer of B, also when A is an admin with MFA. Test: `test/api/customers-privacy.int.test.ts` (new)
-- **customers/AC-51** — `DELETE /api/accounts/:id` by an admin with MFA removes every customer of that account, and those of another account stay. Test: `test/api/customers-privacy.int.test.ts` (new)
+- **customers/AC-48** — `GET /api/me/export` holds under `app.klanten` each own customer as exactly `{ naam, email, notitie, aangemaakt }`, oldest first, with `null` for an empty email or note. Test: `test/api/customers-privacy.int.test.ts`
+- **customers/AC-49** — Without customers `app.klanten` is an empty list. Test: `test/api/customers-privacy.int.test.ts`
+- **customers/AC-50** — With two users, the export of A holds no customer of B, also when A is an admin with MFA. Test: `test/api/customers-privacy.int.test.ts`
+- **customers/AC-51** — `DELETE /api/accounts/:id` by an admin with MFA removes every customer of that account, and those of another account stay. Test: `test/api/customers-privacy.int.test.ts`
 
 Screen, route and menu:
 
@@ -287,32 +287,32 @@ Screen, route and menu:
 
 Screen, flows on the real stack:
 
-- **customers/AC-55** — A user without customers sees `Je hebt nog geen klanten.`; after `Klant toevoegen` with all fields the row shows name, email address, note and today's date, with the toast `Klant toegevoegd.`, and it is still there after a reload. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-56** — `Wijzigen` opens with the current values, line breaks in the note included; after changing the name and emptying the email address the row shows that, with the toast `Klant gewijzigd.` Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-57** — `Verwijderen` asks for confirmation with the name in the text; after confirming the row is gone, with the toast `Klant verwijderd.`, and the focus is on the table, or on the empty state after the last one. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-58** — `Annuleren` in the delete dialog keeps the customer, and the focus returns to the `Verwijderen` button of that row. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-59** — `Annuleren`, Esc and `Sluiten` in the form dialog store nothing; opening it again shows an empty create form or the stored values. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-60** — Submitting without a name and with an invalid email address shows `Vul een naam in.` and `Vul een geldig e-mailadres in.` at those fields, puts the focus on `Naam`, and sends no request. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-61** — When the customer was deleted elsewhere while the edit dialog was open, saving shows the `NOT_FOUND` text in the dialog with the input kept, the row leaves the list, and after closing the focus is on the table or the empty state. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-62** — When the customer was deleted elsewhere while the delete dialog was open, confirming shows the `NOT_FOUND` text in the dialog, the row leaves the list, and after closing the focus is on the table or the empty state. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-63** — With 26 customers the newest 25 show; `Meer laden` adds the last one and the button is gone. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-64** — With a name of 200 characters without spaces and a note of 2000 characters the page does not scroll horizontally at 375 and 1280 px, and the edit dialog holds both in full. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-65** — Creating works with the keyboard alone (Enter on the button, type, Tab, Enter), and the focus returns to `Klant toevoegen`. Test: `e2e/customers.spec.ts` (new)
-- **customers/AC-66** — Axe finds nothing at 375 and 1280 px on the empty state, the filled list, the form dialog, the form dialog with field errors, and the delete dialog, and there is no CSP violation. Test: `e2e/customers.spec.ts` (new)
+- **customers/AC-55** — A user without customers sees `Je hebt nog geen klanten.`; after `Klant toevoegen` with all fields the row shows name, email address, note and today's date, with the toast `Klant toegevoegd.`, and it is still there after a reload. Test: `e2e/customers.spec.ts`
+- **customers/AC-56** — `Wijzigen` opens with the current values, line breaks in the note included; after changing the name and emptying the email address the row shows that, with the toast `Klant gewijzigd.` Test: `e2e/customers.spec.ts`
+- **customers/AC-57** — `Verwijderen` asks for confirmation with the name in the text; after confirming the row is gone, with the toast `Klant verwijderd.`, and the focus is on the table, or on the empty state after the last one. Test: `e2e/customers.spec.ts`
+- **customers/AC-58** — `Annuleren` in the delete dialog keeps the customer, and the focus returns to the `Verwijderen` button of that row. Test: `e2e/customers.spec.ts`
+- **customers/AC-59** — `Annuleren`, Esc and `Sluiten` in the form dialog store nothing; opening it again shows an empty create form or the stored values. Test: `e2e/customers.spec.ts`
+- **customers/AC-60** — Submitting without a name and with an invalid email address shows `Vul een naam in.` and `Vul een geldig e-mailadres in.` at those fields, puts the focus on `Naam`, and sends no request. Test: `e2e/customers.spec.ts`
+- **customers/AC-61** — When the customer was deleted elsewhere while the edit dialog was open, saving shows the `NOT_FOUND` text in the dialog with the input kept, the row leaves the list, and after closing the focus is on the table or the empty state. Test: `e2e/customers.spec.ts`
+- **customers/AC-62** — When the customer was deleted elsewhere while the delete dialog was open, confirming shows the `NOT_FOUND` text in the dialog, the row leaves the list, and after closing the focus is on the table or the empty state. Test: `e2e/customers.spec.ts`
+- **customers/AC-63** — With 26 customers the newest 25 show; `Meer laden` adds the last one and the button is gone. Test: `e2e/customers.spec.ts`
+- **customers/AC-64** — With a name of 200 characters without spaces and a note of 2000 characters the page does not scroll horizontally at 375 and 1280 px, and the edit dialog holds both in full. Test: `e2e/customers.spec.ts`
+- **customers/AC-65** — Creating works with the keyboard alone (Enter on the button, type, Tab, Enter), and the focus returns to `Klant toevoegen`. Test: `e2e/customers.spec.ts`
+- **customers/AC-66** — Axe finds nothing at 375 and 1280 px on the empty state, the filled list, the form dialog, the form dialog with field errors, and the delete dialog, and there is no CSP violation. Test: `e2e/customers.spec.ts`
 
 Screen, states with a controlled answer:
 
-- **customers/AC-67** — The form schema and the contract give the same verdict on the same input for every limit in AC-17 to AC-24, and each refusal has the text from the table. An omitted field is not part of this: the form always has three strings. Test: `src/web/features/customers/customer-schema.test.ts` (new)
-- **customers/AC-68** — When saving fails with a 500, the error text stands in the dialog with the focus on it, and every field keeps what was typed; saving again then succeeds. Test: `src/web/features/customers/customer-dialog.test.tsx` (new)
-- **customers/AC-69** — While a save runs the submit button shows `Bezig…` and a second click or Enter sends no second request. Test: `src/web/features/customers/customer-dialog.test.tsx` (new)
-- **customers/AC-70** — When the dialog is closed while a create runs, success gives the toast `Klant toegevoegd.` and failure the toast `Opslaan van "<naam>" is niet gelukt. <fout>`; a dialog opened again meanwhile stays open. Test: `src/web/features/customers/customer-dialog.test.tsx` (new)
-- **customers/AC-71** — When another user has signed in before the save finishes, there is no toast. Test: `src/web/features/customers/customer-dialog.test.tsx` (new)
-- **customers/AC-72** — When the first load fails, the page shows the error text with `Opnieuw proberen`, and that button loads the list. Test: `src/web/features/customers/customers-page.test.tsx` (new)
-- **customers/AC-73** — When `Meer laden` fails with a 500, the rows stay, `Meer laden is niet gelukt.` shows, and `Opnieuw proberen` fetches only that page. Test: `src/web/features/customers/customers-page.test.tsx` (new)
-- **customers/AC-74** — When a refresh fails with a 500 or 429, the rows stay with `Verversen is niet gelukt.` Test: `src/web/features/customers/customers-page.test.tsx` (new)
-- **customers/AC-75** — When a delete fails with a 500, the error stands in the delete dialog, the row stays, and the error is gone when the dialog opens for another customer. Test: `src/web/features/customers/customers-page.test.tsx` (new)
-- **customers/AC-77** — While a delete runs the confirm button shows `Bezig…` and a second click on it sends no second request. Test: `src/web/features/customers/customers-page.test.tsx` (new)
-- **customers/AC-78** — When the dialog is closed while an edit runs, success gives the toast `Klant gewijzigd.` and failure the toast `Opslaan van "<naam>" is niet gelukt. <fout>`. Test: `src/web/features/customers/customer-dialog.test.tsx` (new)
+- **customers/AC-67** — The form schema and the contract give the same verdict on the same input for every limit in AC-17 to AC-24, and each refusal has the text from the table. An omitted field is not part of this: the form always has three strings. Test: `src/web/features/customers/customer-schema.test.ts` and `src/web/features/customers/customer-schema-units.test.ts`
+- **customers/AC-68** — When saving fails with a 500, the error text stands in the dialog with the focus on it, and every field keeps what was typed; saving again then succeeds. Test: `src/web/features/customers/customer-dialog.test.tsx`
+- **customers/AC-69** — While a save runs the submit button shows `Bezig…` and a second click or Enter sends no second request. Test: `src/web/features/customers/customer-dialog.test.tsx`
+- **customers/AC-70** — When the dialog is closed while a create runs, success gives the toast `Klant toegevoegd.` and failure the toast `Opslaan van "<naam>" is niet gelukt. <fout>`; a dialog opened again meanwhile stays open. Test: `src/web/features/customers/customer-dialog.test.tsx`
+- **customers/AC-71** — When another user has signed in before the save finishes, there is no toast. Test: `src/web/features/customers/customer-dialog.test.tsx`
+- **customers/AC-72** — When the first load fails, the page shows the error text with `Opnieuw proberen`, and that button loads the list. Test: `src/web/features/customers/customers-page.test.tsx`
+- **customers/AC-73** — When `Meer laden` fails with a 500, the rows stay, `Meer laden is niet gelukt.` shows, and `Opnieuw proberen` fetches only that page. Test: `src/web/features/customers/customers-page.test.tsx`
+- **customers/AC-74** — When a refresh fails with a 500 or 429, the rows stay with `Verversen is niet gelukt.` Test: `src/web/features/customers/customers-page.test.tsx`
+- **customers/AC-75** — When a delete fails with a 500, the error stands in the delete dialog, the row stays, and the error is gone when the dialog opens for another customer. Test: `src/web/features/customers/customers-page.test.tsx`
+- **customers/AC-77** — While a delete runs the confirm button shows `Bezig…` and a second click on it sends no second request. Test: `src/web/features/customers/customers-page.test.tsx`
+- **customers/AC-78** — When the dialog is closed while an edit runs, success gives the toast `Klant gewijzigd.` and failure the toast `Opslaan van "<naam>" is niet gelukt. <fout>`. Test: `src/web/features/customers/customer-dialog.test.tsx`
 
 ## Edge cases
 

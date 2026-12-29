@@ -153,7 +153,13 @@ test('customers/AC-75: a failed delete stands in the dialog, keeps the row, and 
   confirmDelete(dialog);
 
   expect(await within(dialog).findByText('req-del')).toBeTruthy();
-  expect(within(dialog).getByRole('alert').textContent).toBe(errorTexts.INTERNAL_ERROR);
+  // getByText throws on a second match. The error reference adds an empty alert, so only alerts with a text count.
+  const error = within(dialog).getByText(errorTexts.INTERNAL_ERROR);
+  const spoken = within(dialog)
+    .getAllByRole('alert')
+    .filter((element) => element.textContent !== '');
+  expect(spoken).toHaveLength(1);
+  expect(spoken[0]).toBe(error);
   expect(screen.getByRole('cell', { name: 'Jansen Bouw' })).toBeTruthy();
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Annuleren' }));
