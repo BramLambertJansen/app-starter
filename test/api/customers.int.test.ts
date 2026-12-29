@@ -225,6 +225,11 @@ describe('customers: create and its input (AC-16 to AC-25)', { timeout: LANG }, 
     const id = await create(user, padded);
     expect(await fieldsOf(user)).toStrictEqual([full]);
 
+    // Other stored values first, so that "stored" and "unchanged" differ.
+    const other = { name: 'Before', email: 'before@example.test', note: 'before' };
+    await ok(await call(user, `PATCH /api/customers/${id}`, other));
+    expect(await fieldsOf(user)).toStrictEqual([other]);
+
     await ok(await call(user, `PATCH /api/customers/${id}`, padded));
     expect(await fieldsOf(user)).toStrictEqual([full]);
   });
@@ -603,6 +608,8 @@ describe('customers: the list (AC-36 to AC-43)', { timeout: LANG }, () => {
   });
 
   const AT = '2026-01-01T00:00:00Z';
+  // 20 characters up to the point and 1 for the Z: with 27 digits exactly MAX_TIMESTAMP_LENGTH (48).
+  const fraction = (year: string, digits: number) => `${year}-01-01T00:00:00.${'1'.repeat(digits)}Z`;
   const badCursors: [string, string][] = [
     ['text that is no cursor', 'broken'],
     ['base64 of no JSON', Buffer.from('not json').toString('base64url')],
@@ -616,6 +623,8 @@ describe('customers: the list (AC-36 to AC-43)', { timeout: LANG }, () => {
     ['year 0000', forged(['nieuwste', '0000-01-01T00:00:00Z', UUID])],
     ['offset +16:00', forged(['nieuwste', '2026-01-01T00:00:00+16:00', UUID])],
     ['offset -16:00', forged(['nieuwste', '2026-01-01T00:00:00-16:00', UUID])],
+    ['a timestamp of 49 characters', forged(['nieuwste', fraction('2026', 28), UUID])],
+    ['a timestamp with an endless fraction', forged(['nieuwste', fraction('2026', 200), UUID])],
   ];
 
   test.each(badCursors)('customers/AC-39: a cursor with %s gives VALIDATION, not 500', async (_label, cursor) => {
@@ -630,6 +639,7 @@ describe('customers: the list (AC-36 to AC-43)', { timeout: LANG }, () => {
     ['offset +15:59', '2999-01-01T00:00:00+15:59', ['seen']],
     ['offset -15:59', '2999-01-01T00:00:00-15:59', ['seen']],
     ['year 0001', '0001-01-01T00:00:00Z', []],
+    ['a timestamp of exactly 48 characters', fraction('2999', 27), ['seen']],
   ])('customers/AC-39: a cursor with %s succeeds', async (_label, at, expected) => {
     const user = await newUser();
     await seed(user, { name: 'seen' });

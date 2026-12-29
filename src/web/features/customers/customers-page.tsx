@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSameUser } from '#core/web/account/queries.ts';
 import type { CustomerItem } from '#shared/contracts/customers.ts';
 import { copy } from '#web/copy/ui.ts';
 import {
@@ -9,6 +10,7 @@ import {
   EmptyState,
   Inline,
   PageHeader,
+  useErrorText,
   useFormat,
   useToast,
   type DataTableColumn,
@@ -16,6 +18,7 @@ import {
 import { CustomerDialog } from './customer-dialog.tsx';
 import { useCustomers, useDeleteCustomers } from './queries.ts';
 import { useFocusAfterGone } from './use-focus-after-gone.ts';
+import { useMounted } from './use-mounted.ts';
 
 // One line per cell, cut off with an ellipsis; the full text is in the edit dialog.
 function cut(text: string | null) {
@@ -51,9 +54,31 @@ interface DeleteDialogProps {
   readonly onDeleted: () => void;
 }
 
-function DeleteDialog({ customer, onClose, onDeleted }: DeleteDialogProps) {
+// The delete goes on when the user leaves the page meanwhile; its outcome then only shows as a toast.
+function useDeleteCustomer(onDeleted: () => void) {
   const remove = useDeleteCustomers();
   const toast = useToast();
+  const errorText = useErrorText();
+  const mounted = useMounted();
+  const sameUser = useSameUser();
+  const run = async ({ id, name }: CustomerItem) => {
+    // The toasts below are only for the user who started the delete (another tab may sign in meanwhile).
+    const stillSignedIn = sameUser();
+    try {
+      await remove.mutateAsync(id);
+    } catch (error) {
+      // While the page is open the dialog shows the error (remove.error).
+      if (!mounted.current && stillSignedIn()) toast.error(copy.customers.deleteFailed(name, errorText(error)));
+      return;
+    }
+    if (stillSignedIn()) toast.success(copy.customers.deleted);
+    if (mounted.current) onDeleted();
+  };
+  return { remove, run };
+}
+
+function DeleteDialog({ customer, onClose, onDeleted }: DeleteDialogProps) {
+  const { remove, run } = useDeleteCustomer(onDeleted);
   return (
     <ConfirmDialog
       open={customer !== null}
@@ -66,13 +91,7 @@ function DeleteDialog({ customer, onClose, onDeleted }: DeleteDialogProps) {
       busy={remove.isPending}
       error={remove.error}
       onConfirm={() => {
-        if (customer === null) return;
-        remove.mutate(customer.id, {
-          onSuccess: () => {
-            toast.success(copy.customers.deleted);
-            onDeleted();
-          },
-        });
+        if (customer !== null) void run(customer);
       }}
     />
   );

@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { AppError } from '#core/api/errors.ts';
 import { containsPattern, decodeListCursor } from '#core/api/route/list-query.ts';
+import { MAX_TIMESTAMP_LENGTH } from '#core/shared/limits.ts';
 import {
   customersCreateContract,
   customersDeleteContract,
@@ -17,9 +18,11 @@ import { defineRoute } from '../kit.ts';
 // Customers (spec docs/specs/customers.md). RLS limits everything to the own rows; a row of someone else is NOT_FOUND,
 // never FORBIDDEN.
 
-// A forged cursor must not reach Postgres with a timestamp it cannot hold: year 0000, or an offset hour above 15.
+// A forged cursor must not reach Postgres with a timestamp it cannot hold: year 0000, an offset hour above 15, or a text
+// longer than MAX_TIMESTAMP_LENGTH (zod takes any number of fraction digits).
 const cursorTimestamp = z.iso
   .datetime({ offset: true })
+  .max(MAX_TIMESTAMP_LENGTH)
   .refine((value) => !value.startsWith('0000') && !/[+-](1[6-9]|2\d):\d\d$/.test(value));
 
 // Own customers, newest first; `q` searches the name only.

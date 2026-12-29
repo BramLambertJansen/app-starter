@@ -91,8 +91,8 @@ the kit's `q` accepts a NUL (`src/core/shared/list-search.ts:75`), Postgres refu
 (`src/core/api/errors.ts:91`), so it would be a 500. That check carries `kit-lesson: to-file`.
 
 **Cursor**: decoded in the handler with `decodeListCursor`. The schema for its timestamp is `z.iso.datetime({ offset: true })`
-that also refuses year 0000 and an offset hour above 15 (either sign): Postgres cannot hold those, so without it a forged
-cursor gives a 500. The schema for the id is `z.uuid()`. Everything these refuse is `VALIDATION`.
+that also refuses year 0000, an offset hour above 15 (either sign) and a text longer than `MAX_TIMESTAMP_LENGTH` (zod accepts
+any number of fraction digits): Postgres does not take those, so without it a forged cursor gives a 500. The schema for the id is `z.uuid()`. Everything these refuse is `VALIDATION`.
 
 **Path parameter `:id`**: shape UUID, schema `z.uuid().pipe(CustomersId)` in the contract, otherwise `VALIDATION`, before the
 handler. A value such as `abc` or `..%2F..%2Fx` never reaches Postgres. There is no external call.
@@ -161,7 +161,7 @@ New modules and their final signatures. The first build step makes them as stubs
   - stale: after every create, edit and delete, also a failed one, the list is fetched again (`onSettled`).
 - A failed save keeps the dialog open with everything the user typed. Closing the dialog drops the input without a question, as
   the upload dialog does. Closing it while a save runs does not stop the save: the outcome then comes as a toast, and only if the
-  same user is still signed in.
+  same user is still signed in. The same holds for a delete when the user leaves the page while it runs.
 - All visible text verbatim (`src/web/copy/ui.ts`):
 
 | Key | Text |
@@ -183,6 +183,7 @@ New modules and their final signatures. The first build step makes them as stubs
 | `customers.updated` | `Klant gewijzigd.` |
 | `customers.deleted` | `Klant verwijderd.` |
 | `customers.saveFailed(naam, fout)` | `Opslaan van "<naam>" is niet gelukt. <fout>` |
+| `customers.deleteFailed(naam, fout)` | `Verwijderen van "<naam>" is niet gelukt. <fout>` |
 | `customers.deleteDialog.title` | `Klant verwijderen?` |
 | `customers.deleteDialog.description(naam)` | `"<naam>" wordt definitief verwijderd. Dit kan niet ongedaan worden gemaakt.` |
 | `customers.form.createTitle` | `Klant toevoegen` |
@@ -203,6 +204,8 @@ New modules and their final signatures. The first build step makes them as stubs
   dialog opens on `Naam`, then `E-mailadres`, `Notitie`, and the two buttons; Enter in a single-line field submits, Enter in the
   note is a line break, Esc closes. The delete dialog opens on `Annuleren`. After closing, the focus returns to the button that
   opened the dialog. When that row is gone (deleted here or elsewhere), it goes to the table region, or to the empty state.
+  Two rare cases are left out, and the focus is then on the page itself: the row turns out to be gone only after the dialog was
+  closed during its save, and the error view has replaced the table.
 
 ## Acceptance criteria
 
@@ -258,7 +261,7 @@ API, list:
 - **customers/AC-36** — The list of A holds only customers of A, newest first. Test: `test/api/customers.int.test.ts`
 - **customers/AC-37** — Following `nextCursor` with a small `limit` gives every customer once, in order, and `null` at the end. Test: `test/api/customers.int.test.ts`
 - **customers/AC-38** — AC-37 also holds for customers with an equal `created_at`: the order is then `id` descending. Test: `test/api/customers.int.test.ts`
-- **customers/AC-39** — A cursor that is no cursor, has another sort, holds something else than a timestamp and a UUID, or holds a timestamp with year 0000 or with an offset hour above 15 (`+16:00`, `-16:00`) gives `VALIDATION`, not 500; an offset of `+15:59` succeeds. Test: `test/api/customers.int.test.ts`
+- **customers/AC-39** — A cursor that is no cursor, has another sort, holds something else than a timestamp and a UUID, or holds a timestamp with year 0000 or with an offset hour above 15 (`+16:00`, `-16:00`) or longer than `MAX_TIMESTAMP_LENGTH` gives `VALIDATION`, not 500; an offset of `+15:59` and a timestamp of exactly that length succeed. Test: `test/api/customers.int.test.ts`
 - **customers/AC-40** — `limit` 0 and 26, an unknown `sort` and an unknown query field give `VALIDATION`; without `limit` a page has 25 items. Test: `test/api/customers.int.test.ts`
 - **customers/AC-41** — `q` finds a part of the name regardless of case, in own customers only, and does not search email or note. Test: `test/api/customers.int.test.ts`
 - **customers/AC-42** — `%`, `_` and `\` in `q` match only those characters themselves. Test: `test/api/customers.int.test.ts`
@@ -313,6 +316,7 @@ Screen, states with a controlled answer:
 - **customers/AC-75** — When a delete fails with a 500, the error stands in the delete dialog, the row stays, and the error is gone when the dialog opens for another customer. Test: `src/web/features/customers/customers-page.test.tsx`
 - **customers/AC-77** — While a delete runs the confirm button shows `Bezig…` and a second click on it sends no second request. Test: `src/web/features/customers/customers-page.test.tsx`
 - **customers/AC-78** — When the dialog is closed while an edit runs, success gives the toast `Klant gewijzigd.` and failure the toast `Opslaan van "<naam>" is niet gelukt. <fout>`. Test: `src/web/features/customers/customer-dialog.test.tsx`
+- **customers/AC-79** — When the user leaves the page while a delete runs, success gives the toast `Klant verwijderd.` and failure the toast `Verwijderen van "<naam>" is niet gelukt. <fout>`; no toast when another user has signed in before it finishes. Test: `src/web/features/customers/customers-page.test.tsx`
 
 ## Edge cases
 
@@ -328,7 +332,7 @@ Screen, states with a controlled answer:
 | A new customer is added elsewhere between two pages | No row twice or skipped: the cursor is a place, not a number; the new one shows after the next refresh | none |
 | The values in the edit dialog are older than the stored ones (edited in another tab) | Last write wins | none |
 | A 200-character name without spaces in the delete dialog | The dialog scrolls inside itself, as for files | none |
-| A forged cursor with a well-formed timestamp that Postgres cannot hold (year 0000, offset above 15:59) | Refused by the cursor schema in the handler; AC-39 | `VALIDATION` |
+| A forged cursor with a well-formed timestamp that Postgres cannot hold (year 0000, offset above 15:59, endless fraction) | Refused by the cursor schema in the handler; AC-39 | `VALIDATION` |
 
 ## Also affects
 

@@ -6,7 +6,7 @@
 -- is text in an assert, so a missing migration shows up as a failing assert.
 begin;
 set search_path = tap, public;
-select plan(75);
+select plan(77);
 
 -- As app_authenticated with an actor as withUser sets it. Gives the row count of the statement, or 'ERROR <sqlstate>'.
 create function pg_temp.rows_as(p_user text, p_sql text) returns text language plpgsql as $$
@@ -258,6 +258,9 @@ select is(
 );
 select is(pg_temp.rows_as('c-b', $$update public.customers set name = 'pgtap-taken' where name like 'pgtap-a-%'$$), '0',
   'customers_update_own: B changes 0 rows of A');
+-- No where and no column read: the select policy does not apply, so the using of the update policy stands alone.
+select is(pg_temp.rows_as('c-b', $$update public.customers set name = 'pgtap-taken'$$), '1',
+  'customers_update_own: an update of B without a where touches only the one row of B');
 select is(
   pg_temp.scalar_as('c-a', $$select string_agg(name, ',' order by name) from public.customers$$),
   'pgtap-a-1-new,pgtap-a-2,pgtap-a-delete',
@@ -273,6 +276,9 @@ select is(pg_temp.rows_as('c-a', $$update public.customers set created_at = now(
 -- ===== AC-5: customers_delete_own =====
 select is(pg_temp.rows_as('c-b', $$delete from public.customers where name like 'pgtap-a-%'$$), '0',
   'customers_delete_own: B deletes 0 rows of A');
+-- No where and no column read: the using of the delete policy stands alone.
+select is(pg_temp.rows_as('c-b', $$delete from public.customers$$), '1',
+  'customers_delete_own: a delete of B without a where removes only the one row of B');
 select is(pg_temp.scalar_as('c-a', $$select count(*)::text from public.customers$$), '3',
   'customers_delete_own: the three rows of A are still there after the attempt of B');
 select is(pg_temp.rows_as('c-a', $$delete from public.customers where name = 'pgtap-a-delete'$$), '1',
@@ -360,7 +366,8 @@ select is(pg_temp.rows_as('c-a', pg_temp.insert_sql('owner_id, name', $$'c-b', '
   'customers_insert_own: with the column privilege, a row for another user is refused by the with check');
 select is(pg_temp.rows_as('c-a', $$update public.customers set owner_id = 'c-a' where name = 'pgtap-a-2'$$), '1',
   'customers_update_own: with the column privilege, keeping the own owner_id passes the with check');
-select is(pg_temp.rows_as('c-a', $$update public.customers set owner_id = 'c-b' where name = 'pgtap-a-2'$$), 'ERROR 42501',
+-- No where: a column read would bring in the select policy, which refuses the new row on its own.
+select is(pg_temp.rows_as('c-a', $$update public.customers set owner_id = 'c-b'$$), 'ERROR 42501',
   'customers_update_own: with the column privilege, giving a row to another user is refused by the with check');
 
 select * from finish();

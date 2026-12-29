@@ -8,7 +8,7 @@ import { ToastProvider } from '#core/web/ui/toast.tsx';
 import { errorTexts } from '#web/copy/errors.ts';
 import { createAppRouter } from '#web/lib/router.ts';
 
-// Spec customers, AC-72 to AC-75 and AC-77: /klanten with a mocked API (the real flows are in e2e). jsdom does not know
+// Spec customers, AC-72 to AC-75, AC-77 and AC-79: /klanten with a mocked API (the real flows are in e2e). jsdom does not know
 // showModal and close; the stubs only open and close.
 const original = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
 beforeAll(() => {
@@ -48,7 +48,7 @@ interface Failure {
 const SERVER_ERROR: Failure = { status: 500, code: 'INTERNAL_ERROR' };
 
 // `failing` is read at every list request, so a test switches a failure on and off. A DELETE answers 500, or stays
-// pending with `holdDelete`.
+// pending with `holdDelete` until finishDelete() answers it.
 async function show(options: { readonly fail?: 'first' | 'next'; readonly holdDelete?: boolean } = {}) {
   const calls: string[] = [];
   const failing: { list: Failure | null; next: Failure | null } = {
@@ -57,13 +57,21 @@ async function show(options: { readonly fail?: 'first' | 'next'; readonly holdDe
   };
   const json = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
   const failed = ({ status, code }: Failure) => json(status, { code, requestId: 'req-list' });
+  const session = { me: { id: 'u1', name: 'Anna de Vries', email: 'a@x.test', role: 'user' } };
+  const pending: ((status: number) => void)[] = [];
+  const held = () =>
+    new Promise<Response>((resolve) => {
+      pending.push((status) => {
+        const answer = status === 200 ? null : { code: 'INTERNAL_ERROR', requestId: 'req-del' };
+        resolve(new Response(JSON.stringify(answer), { status }));
+      });
+    });
   vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET';
-    if (input.startsWith('/api/me'))
-      return json(200, { id: 'u1', name: 'Anna de Vries', email: 'a@x.test', role: 'user' });
+    if (input.startsWith('/api/me')) return json(200, session.me);
     calls.push(`${method} ${input}`);
     if (method === 'DELETE') {
-      if (options.holdDelete === true) return new Promise<Response>(() => undefined);
+      if (options.holdDelete === true) return held();
       return json(500, { code: 'INTERNAL_ERROR', requestId: 'req-del' });
     }
     if (failing.list !== null) return failed(failing.list);
@@ -85,7 +93,27 @@ async function show(options: { readonly fail?: 'first' | 'next'; readonly holdDe
   );
   await screen.findByRole('heading', { level: 1, name: 'Klanten' });
   const refresh = () => act(() => queryClient.refetchQueries({ queryKey: ['customers'] }));
-  return { calls, failing, refresh };
+  const finishDelete = (status: number) =>
+    act(async () => {
+      pending.shift()?.(status);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  const leave = async () => {
+    await act(() => router.navigate({ to: '/' }));
+    await screen.findByRole('heading', { level: 1, name: 'Home' });
+  };
+  const switchUser = async () => {
+    session.me = { ...session.me, id: 'u2', name: 'Bert' };
+    await act(() => queryClient.refetchQueries({ queryKey: ['me'], exact: true }));
+    await screen.findByRole('button', { name: 'Profielmenu B' });
+  };
+  return { calls, failing, refresh, finishDelete, leave, switchUser };
+}
+
+function toaster(): Element {
+  const found = document.querySelector('[data-toaster]');
+  if (found === null) throw new Error('no toaster');
+  return found;
 }
 
 async function rowOf(name: string) {
@@ -180,3 +208,43 @@ test('customers/AC-77: while a delete runs the button shows "Bezig…" and a sec
 
   expect(page.calls.filter((call) => call.startsWith('DELETE '))).toStrictEqual([`DELETE /api/customers/${A.id}`]);
 });
+
+// Confirms a delete, leaves the page while it runs, optionally lets another user sign in, then answers it.
+async function deleteAndLeave(status: number, switched: boolean): Promise<void> {
+  const page = await show({ holdDelete: true });
+  const dialog = await openDelete('Jansen Bouw');
+  confirmDelete(dialog);
+  await within(dialog).findByRole('button', { name: 'Bezig…' });
+  await page.leave();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  if (switched) await page.switchUser();
+  expect(toaster().textContent).toBe('');
+  await page.finishDelete(status);
+}
+
+const DELETE_ENDS: readonly (readonly [number, string])[] = [
+  [200, 'Klant verwijderd.'],
+  [500, `Verwijderen van "Jansen Bouw" is niet gelukt. ${errorTexts.INTERNAL_ERROR}`],
+];
+
+test.each(DELETE_ENDS)(
+  'customers/AC-79: a delete that ends after the user left the page gives its toast (%i)',
+  async (status, text) => {
+    await deleteAndLeave(status, false);
+
+    expect(toaster().textContent).toContain(text);
+  },
+);
+
+test.each(DELETE_ENDS)(
+  'customers/AC-79: no toast when another user signed in before the delete ends (%i)',
+  async (status, text) => {
+    // The same flow without the switch does show the toast.
+    await deleteAndLeave(status, false);
+    expect(toaster().textContent).toContain(text);
+    cleanup();
+
+    await deleteAndLeave(status, true);
+    expect(toaster().textContent).toBe('');
+  },
+);

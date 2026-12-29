@@ -82,6 +82,8 @@ export const copy = {
     deleted: 'Klant verwijderd.',
     // The save failed after the dialog was closed.
     saveFailed: (naam: string, fout: string) => `Opslaan van "${naam}" is niet gelukt. ${fout}`,
+    // The delete failed after the user left the page.
+    deleteFailed: (naam: string, fout: string) => `Verwijderen van "${naam}" is niet gelukt. ${fout}`,
     deleteDialog: {
       title: 'Klant verwijderen?',
       description: (naam: string) => `"${naam}" wordt definitief verwijderd. Dit kan niet ongedaan worden gemaakt.`,
